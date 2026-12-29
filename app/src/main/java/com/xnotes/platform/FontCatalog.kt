@@ -93,7 +93,7 @@ object FontCatalog {
         add(Choice(FontFace.MONO, "Mono", mono = true))
         add(Choice(FontFace.HAND, "Hand", mono = false))
         for (f in BUNDLED) {
-            for ((name, standIn) in STAND_INS) if (standIn == f.face.id && name !in custom) add(Choice(FontFace(name), name, f.mono))
+            for ((name, standIn) in STAND_INS) if (standIn == f.face.id && !custom.containsKey(name)) add(Choice(FontFace(name), name, f.mono))
             add(Choice(f.face, f.face.id, f.mono))
         }
         for (c in custom.values.sortedBy { it.face.id.lowercase() }) add(Choice(c.face, c.face.id, c.mono))
@@ -117,7 +117,7 @@ object FontCatalog {
         generic(face)?.let { return Resolved(Typeface.create(it, style(bold, italic)), false, false) }
         return cache.getOrPut("${face.id}/$bold/$italic") {
             val am = assets
-            val family = byId[face.id] ?: if (face.id in custom) null else STAND_INS[face.id]?.let { byId[it] }
+            val family = byId[face.id] ?: if (custom.containsKey(face.id)) null else STAND_INS[face.id]?.let { byId[it] }
             val fallback = { Resolved(Typeface.create(Typeface.SANS_SERIF, style(bold, italic)), false, false) }
             when {
                 family != null && am != null ->
