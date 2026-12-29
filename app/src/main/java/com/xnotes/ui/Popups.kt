@@ -126,6 +126,9 @@ fun ToolConfigPopup(editor: ToolPopupHost, tool: Tool, onDismiss: () -> Unit) {
     var steady by remember { mutableStateOf(base.stabilize) }
     var steadyStrength by remember { mutableStateOf(ToolConversions.trailToStrength(base.stabilizeTrail).toFloat()) }
     var crossover by remember { mutableStateOf(ToolConversions.dpPerSToCrossover(base.stabilizeCrossover).toFloat()) }
+    var tidy by remember { mutableStateOf(base.tidyWords) }
+    var tidyStrength by remember { mutableStateOf((base.tidyStrength * 100).toFloat()) }
+    var tidyWait by remember { mutableStateOf((base.tidyWaitMs / 1000).toFloat()) }
 
     fun current(): ToolConfig {
         val m = ToolConversions.sensitivityToMinFactor(sensitivity.toDouble())
@@ -157,6 +160,9 @@ fun ToolConfigPopup(editor: ToolPopupHost, tool: Tool, onDismiss: () -> Unit) {
             stabilize = steady,
             stabilizeTrail = ToolConversions.strengthToTrail(steadyStrength.toDouble()),
             stabilizeCrossover = ToolConversions.crossoverToDpPerS(crossover.toDouble()),
+            tidyWords = tidy,
+            tidyStrength = tidyStrength.toDouble() / 100.0,
+            tidyWaitMs = tidyWait.toDouble() * 1000.0,
             opacityEnabled = faded,
             opacity = op,
         )
@@ -219,6 +225,16 @@ fun ToolConfigPopup(editor: ToolPopupHost, tool: Tool, onDismiss: () -> Unit) {
                 if (steady) {
                     MenuSlider(stringResource(R.string.caption_strength), steadyStrength, 0f..100f, child = true) { steadyStrength = it; emit() }
                     MenuSlider(stringResource(R.string.caption_crossover), crossover, 0f..100f, child = true) { crossover = it; emit() }
+                }
+            }
+        })
+        // TIDY WORDS straightens each word once it is written; a marker writes none.
+        if (tool.isStroke && tool != Tool.HIGHLIGHTER) MenuCard(buildList<MenuGroup> {
+            add {
+                MenuSwitch(stringResource(R.string.caption_tidy_words), tidy) { tidy = it; emit() }
+                if (tidy) {
+                    MenuSlider(stringResource(R.string.caption_strength), tidyStrength, 0f..100f, child = true) { tidyStrength = it; emit() }
+                    MenuSlider(stringResource(R.string.caption_tidy_wait), tidyWait, 0.3f..2f, step = 0.1f, child = true) { tidyWait = it; emit() }
                 }
             }
         })

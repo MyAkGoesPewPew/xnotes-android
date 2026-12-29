@@ -1,0 +1,55 @@
+name: Build xnotes Assist
+
+on:
+  push:
+    branches: [letter-assist]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: assist
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install the native toolchain
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "ndk;27.0.12077973" "cmake;3.22.1" > /dev/null
+      - name: Build
+        run: |
+          set -o pipefail
+          chmod +x gradlew
+          ./gradlew assembleAssist -x lintVitalAssist --console=plain 2>&1 | tee build.log
+      - name: Publish the app
+        run: |
+          cp app/build/outputs/apk/assist/*.apk xnotes-assist.apk
+          gh release delete assist-latest --yes --cleanup-tag || true
+          gh release create assist-latest xnotes-assist.apk --prerelease --target "$GITHUB_SHA" \
+            --title "xnotes Assist" \
+            --notes "Built from $GITHUB_SHA. Tap xnotes-assist.apk to download it."
+      - name: Test
+        run: |
+          set -o pipefail
+          ./gradlew testDebugUnitTest --console=plain 2>&1 | tee test.log
+      - name: Keep the logs
+        if: always()
+        run: |
+          for f in build.log test.log; do [ -f $f ] || echo "not run" > $f; done
+          gh release delete assist-log --yes --cleanup-tag || true
+          gh release create assist-log build.log test.log --prerelease --target "$GITHUB_SHA" \
+            --title "Build log" --notes "Result: ${{ job.status }}, from $GITHUB_SHA."

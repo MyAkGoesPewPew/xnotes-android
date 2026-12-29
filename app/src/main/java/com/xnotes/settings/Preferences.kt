@@ -198,9 +198,9 @@ data class Preferences(
             if (materialSurface == null) put("material_surface_auto", true)
             else if (custom || materialSurface != DEFAULT_MATERIAL_SURFACE) put("material_surface_seed", Rgba.toHex(materialSurface))
             if (cornerStyle != CornerStyle.ROUNDED) put("corner_style", cornerStyle.id)
-            if (toolbarLook.position != ToolbarPosition.TOP) put("toolbar_position", toolbarLook.position.id)
+            if (toolbarLook.position != ToolbarPosition.BOTTOM) put("toolbar_position", toolbarLook.position.id)
             if (toolbarLook.size != ToolbarSize.REGULAR) put("toolbar_size", toolbarLook.size.id)
-            if (toolbarLook.floating) put("toolbar_floating", true)
+            if (!toolbarLook.floating) put("toolbar_floating", false)
             if (liquidGlass) put("liquid_glass", true)
             if (glassIntensity != GLASS_DEFAULT) put("glass_intensity", glassIntensity)
             startFullscreen?.let { put("start_fullscreen", it) }
@@ -306,7 +306,7 @@ data class Preferences(
                 toolbarLook = ToolbarLook(
                     position = ToolbarPosition.fromId(o.optString("toolbar_position")),
                     size = ToolbarSize.fromId(o.optString("toolbar_size")),
-                    floating = o.optBoolean("toolbar_floating", false),
+                    floating = o.optBoolean("toolbar_floating", true),
                 ),
                 liquidGlass = o.optBoolean("liquid_glass", false),
                 glassIntensity = o.optInt("glass_intensity", GLASS_DEFAULT).coerceIn(0, 100),

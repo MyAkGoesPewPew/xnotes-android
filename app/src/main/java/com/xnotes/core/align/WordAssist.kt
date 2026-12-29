@@ -1,0 +1,143 @@
+package com.xnotes.core.align
+
+import com.xnotes.core.geometry.Pt
+import com.xnotes.core.geometry.Rect
+import com.xnotes.core.model.GeometrySnapshot
+import com.xnotes.core.model.Stroke
+import kotlin.math.abs
+import kotlin.math.max
+
+/**
+ * Follows the pen word by word and tidies each word once it is finished (see [WordAligner]). A word
+ * is finished when the next one begins or when the pen rests, which its owner times.
+ *
+ * Main thread only. The owner says when anything else touched the page by calling [reset].
+ */
+class WordAssist {
+
+    /** Ink that was tidied, and how it lay before, for the undo step. */
+    class Edit(val strokes: List<Stroke>, val before: List<GeometrySnapshot>)
+
+    private class Word(val surface: Any) {
+        val strokes = ArrayList<Stroke>()
+        var box: Rect? = null
+        var fresh = false
+    }
+
+    private var word: Word? = null
+    private var guide = LineGuide(null, null)
+    private var lastUpMs = 0L
+
+    /** Whether a finished stroke is waiting to be tidied. */
+    val waiting: Boolean get() = word?.fresh == true
+
+    /** Forget the word and the line, leaving their ink as it is. */
+    fun reset() {
+        word = null
+        guide = LineGuide(null, null)
+    }
+
+    /**
+     * Take in a finished [stroke] drawn on [surface] (its page or canvas) from [downMs] to [upMs].
+     * [dp] is how many content units a dp was when it was drawn. When the stroke starts a new word,
+     * the one before is tidied and returned.
+     */
+    fun add(stroke: Stroke, surface: Any, downMs: Long, upMs: Long, dp: Double, strength: Double): Edit? {
+        val box = boxOf(stroke)
+        val now = word
+        val air = downMs - lastUpMs
+        lastUpMs = upMs
+        // Far bigger than anyone writes: a drawing, which ends the word and joins none.
+        if (box.h > MAX_LETTER_DP * dp || box.w > 4 * MAX_LETTER_DP * dp) {
+            val done = tidy(strength)
+            reset()
+            return done
+        }
+        if (now == null || now.surface !== surface) {
+            val done = tidy(strength)
+            reset()
+            start(surface, stroke, box)
+            return done
+        }
+        // The new mark counts too: the word so far may be only the bar of a T, which has no height.
+        val xh = WordAligner.xHeight(now.strokes.map { boxOf(it) } + box, guide.xHeight) ?: box.h
+        if (xh <= 0.0) {
+            join(now, stroke, box)
+            return null
+        }
+        val base = guide.baseline ?: WordAligner.median(now.strokes.map { boxOf(it) }.filter { it.h >= 0.5 * xh }.map { it.bottom }.ifEmpty { listOf(now.box!!.bottom) })
+        if (box.centerY > base + 0.95 * xh || box.centerY < base - 2.2 * xh) {
+            // Another line: it keeps the size of the writing and finds its own height.
+            val done = tidy(strength)
+            guide = LineGuide(null, guide.xHeight)
+            start(surface, stroke, box)
+            return done
+        }
+        val wordBox = now.box!!
+        val gap = max(box.left - wordBox.right, wordBox.left - box.right)
+        // A quick hand has barely left the word; a long pause makes a narrow gap enough.
+        val limit = xh * when {
+            air < 180 -> 0.85
+            air < 450 -> 0.6
+            else -> 0.45
+        }
+        if (gap > limit) {
+            val done = tidy(strength)
+            // Written well to the left of the word, it starts afresh, as in a table or a label.
+            if (box.right < wordBox.left) guide = LineGuide(null, guide.xHeight)
+            start(surface, stroke, box)
+            return done
+        }
+        join(now, stroke, box)
+        return null
+    }
+
+    /** The pen has rested: tidy the word so far, or null when there is nothing to do. */
+    fun tidy(strength: Double): Edit? {
+        val w = word ?: return null
+        if (!w.fresh) return null
+        w.fresh = false
+        val strokes = w.strokes.toList()
+        val plan = WordAligner.plan(strokes.map { markOf(it) }, guide, strength) ?: return null
+        guide = plan.guide
+        val small = 0.02 * (plan.guide.xHeight ?: 1.0)
+        val moved = strokes.indices.any { i ->
+            val b = boxOf(strokes[i])
+            listOf(b.topLeft, Pt(b.right, b.bottom)).any { p ->
+                val q = plan.moves[i].apply(p)
+                abs(q.x - p.x) > small || abs(q.y - p.y) > small
+            }
+        }
+        if (!moved) return null
+        val before = strokes.map { it.snapshotGeometry() }
+        for ((i, stroke) in strokes.withIndex()) {
+            val pen = stroke.config
+            stroke.applyTransform(plan.moves[i])
+            // The letters change size a little; the pen that wrote them does not.
+            stroke.config = pen
+            stroke.invalidate()
+        }
+        w.box = strokes.map { boxOf(it) }.reduce { a, b -> a.union(b) }
+        return Edit(strokes, before)
+    }
+
+    private fun start(surface: Any, stroke: Stroke, box: Rect) {
+        word = Word(surface).also { join(it, stroke, box) }
+    }
+
+    private fun join(w: Word, stroke: Stroke, box: Rect) {
+        w.strokes += stroke
+        w.box = w.box?.union(box) ?: box
+        w.fresh = true
+    }
+
+    private fun markOf(s: Stroke) =
+        Mark(DoubleArray(s.sampleCount) { s.xAt(it) }, DoubleArray(s.sampleCount) { s.yAt(it) })
+
+    private fun boxOf(s: Stroke) = markOf(s).box
+
+    companion object {
+        /** The tallest mark taken for a letter, in dp. */
+        const val MAX_LETTER_DP = 110.0
+    }
+}

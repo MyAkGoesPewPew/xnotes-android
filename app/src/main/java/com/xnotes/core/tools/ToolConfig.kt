@@ -115,6 +115,12 @@ data class ToolConfig(
     val stabilizeTrail: Double = Stabilizer.DEFAULT_TRAIL,
     /** Stabilization: the speed in dp/s below which movement counts as slow and is steadied hardest. */
     val stabilizeCrossover: Double = Stabilizer.DEFAULT_CROSSOVER,
+    /** Tidy words: straighten and even each word once it is written (see [com.xnotes.core.align.WordAligner]). Never written to a file. */
+    val tidyWords: Boolean = false,
+    /** Tidy words: how far a word is taken toward straight and even, 0 to 1. */
+    val tidyStrength: Double = DEFAULT_TIDY_STRENGTH,
+    /** Tidy words: how long the pen rests before the last word is tidied, in ms. */
+    val tidyWaitMs: Double = DEFAULT_TIDY_WAIT_MS,
     /** Translucent ink: draw at [opacity]; every stroke tool but the highlighter, which has [highlighterAlpha]. */
     val opacityEnabled: Boolean = false,
     /** Ink opacity in [OPACITY_MIN, 1]. Only used when [opacityEnabled]. */
@@ -122,6 +128,10 @@ data class ToolConfig(
 ) {
     companion object {
         const val DEFAULT_MARKUP_INTENSITY = 0.9
+        const val DEFAULT_TIDY_STRENGTH = 0.8
+        const val DEFAULT_TIDY_WAIT_MS = 700.0
+        const val TIDY_WAIT_MIN_MS = 300.0
+        const val TIDY_WAIT_MAX_MS = 2000.0
         const val MARKUP_INTENSITY_MIN = 0.1
         const val OPACITY_MIN = 0.1
     }
@@ -137,7 +147,7 @@ object ToolDefaults {
     const val LEGACY_TAPER_TIP = 0.30
 
     fun configFor(tool: Tool): ToolConfig = when (tool) {
-        Tool.PEN -> ToolConfig(baseWidth = 3.0, pressureEnabled = true, pressureMinFactor = 0.35, directionStrength = 0.0)
+        Tool.PEN -> ToolConfig(baseWidth = 3.0, pressureEnabled = true, pressureMinFactor = 0.35, directionStrength = 0.0, tidyWords = true)
         // Dashed pen: uniform-width (pressure off), so its dashes stay even; dash/gap set the rhythm.
         Tool.DASHED -> ToolConfig(baseWidth = 3.0, pressureEnabled = false, pressureMinFactor = 1.0, directionStrength = 0.0, dashLength = 10.0, dashGap = 8.0)
         Tool.CALLIGRAPHY -> ToolConfig(baseWidth = 6.0, pressureEnabled = true, pressureMinFactor = 0.40, directionStrength = 0.60)

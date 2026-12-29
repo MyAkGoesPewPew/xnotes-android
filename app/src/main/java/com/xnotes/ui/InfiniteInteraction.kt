@@ -306,7 +306,8 @@ class InfiniteInteraction(
     private var liveStroke: Stroke? = null
     private var drawingPointerId = -1
     private var drawingIsStylus = false
-    private var strokeStartTimeMs = 0L
+    var strokeStartTimeMs = 0L
+        private set
 
     /** The live stroke's stabilization, or null while its pen draws the nib as is. */
     private var steadier: Stabilizer? = null

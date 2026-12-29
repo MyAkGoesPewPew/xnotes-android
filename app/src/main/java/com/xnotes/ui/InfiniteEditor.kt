@@ -1924,6 +1924,54 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         runCatching { view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) }
     }
 
+    // --- tidy words ---
+
+    private val wordAssist = com.xnotes.core.align.WordAssist()
+
+    /** The newest undo step when the word was last looked at. Any other on top means something else was edited. */
+    private var wordTop: com.xnotes.core.history.Command? = null
+    private var wordConfig: ToolConfig? = null
+    private val wordRest = Runnable { onWordRest() }
+
+    /** File a pen's stroke, which then joins the word being written or finishes it. */
+    private fun commitWritten(stroke: Stroke) {
+        val under = history.nextUndo
+        commitItem(stroke)
+        mainHandler.removeCallbacks(wordRest)
+        val cfg = stroke.config
+        if (!cfg.tidyWords || !stroke.tool.isStroke || stroke.tool == Tool.HIGHLIGHTER) return wordAssist.reset()
+        if (under !== wordTop) wordAssist.reset()
+        wordTop = history.nextUndo
+        wordConfig = cfg
+        val dp = devicePxPerDp / viewport.zoom
+        fileTidied(wordAssist.add(stroke, document, interaction.strokeStartTimeMs, android.os.SystemClock.uptimeMillis(), dp, cfg.tidyStrength))
+        mainHandler.postDelayed(wordRest, cfg.tidyWaitMs.toLong())
+    }
+
+    private fun onWordRest() {
+        val cfg = wordConfig ?: return
+        if (!wordAssist.waiting) return
+        // Undone, erased, moved or edited since: the ink is no longer what was written.
+        if (history.nextUndo !== wordTop) return wordAssist.reset()
+        // Never under a hand that is still busy, nor while the pad is still showing the ink.
+        if (interaction.mode != CanvasPointerMode.IDLE || heldItems.isNotEmpty()) {
+            mainHandler.postDelayed(wordRest, cfg.tidyWaitMs.toLong())
+            return
+        }
+        fileTidied(wordAssist.tidy(cfg.tidyStrength))
+    }
+
+    /** Ink the aligner moved: re-file it on the canvas and record it as its own undo step. */
+    private fun fileTidied(edit: com.xnotes.core.align.WordAssist.Edit?) {
+        if (edit == null) return
+        document.itemsChanged(edit.strokes)
+        history.push(selection.commandFor(edit.strokes, edit.before))
+        wordTop = history.nextUndo
+        markDirty()
+        refresh()
+        view.publish()
+    }
+
     /** Pen up: the finished stroke joins the document, and the edit joins the undo stack. */
     private fun commitStroke(stroke: Stroke) {
         // The commit message releases the wet buffers on the GL thread, so forget what was in them.
@@ -1932,7 +1980,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         val front = frontInk
         frontInk = false
         if (!front) {
-            if (wandEnabled && stroke.tool.isStroke) holdEphemeral(stroke) else commitItem(stroke)
+            if (wandEnabled && stroke.tool.isStroke) holdEphemeral(stroke) else commitWritten(stroke)
             return
         }
         pad.freeze()
@@ -1952,7 +2000,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         // Its triangles are held until the pad is opaque, so the canvas cannot draw the stroke
         // while the pad is also showing it. Everything else about the commit happens now.
         heldItems = heldItems + stroke
-        commitItem(stroke)
+        commitWritten(stroke)
         captureBehindStroke()
     }
 

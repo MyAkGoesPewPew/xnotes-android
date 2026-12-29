@@ -6,6 +6,7 @@ import android.os.Looper
 import android.view.Choreographer
 import android.view.KeyEvent
 import android.view.MotionEvent
+import com.xnotes.core.align.WordAssist
 import com.xnotes.core.geometry.Affine
 import com.xnotes.core.geometry.Geometry
 import com.xnotes.core.geometry.Obb
@@ -1637,7 +1638,12 @@ class InteractionController(
                     scheduleFade()
                 }
                 scribbleErase(stroke, pi) -> Unit
-                else -> pushStrokeEdit(fileStroke(stroke, pi))
+                else -> {
+                    val crossed = crossedSegments.isNotEmpty()
+                    val under = history.nextUndo
+                    pushStrokeEdit(fileStroke(stroke, pi))
+                    if (crossed) wordAssist.reset() else followWord(stroke, pi, under, e.eventTime)
+                }
             }
         }
         // Nothing was committed here (a dismissing tap, or ephemeral ink), but a crossing may
@@ -1656,6 +1662,65 @@ class InteractionController(
             snappedSelectionPendingMenu = false
             refreshSelectionMenu()
         }
+        requestRender()
+    }
+
+    // --- tidy words ---
+
+    private val wordAssist = WordAssist()
+
+    /** The newest undo step when the word was last looked at. Any other on top means something else was edited. */
+    private var wordTop: Command? = null
+    private var wordTimer: Runnable? = null
+    private var wordConfig: ToolConfig? = null
+
+    /** A pen's stroke was filed: it joins the word being written, or finishes it. [under] was the undo step before it. */
+    private fun followWord(stroke: Stroke, pageIndex: Int, under: Command?, upMs: Long) {
+        wordTimer?.let { handler.removeCallbacks(it) }
+        val cfg = stroke.config
+        if (!cfg.tidyWords || !stroke.tool.isStroke || stroke.tool == Tool.HIGHLIGHTER || state.rotationDeg != 0) {
+            wordAssist.reset()
+            return
+        }
+        if (under !== wordTop) wordAssist.reset()
+        wordTop = history.nextUndo
+        wordConfig = cfg
+        val page = state.document.pages.getOrNull(pageIndex) ?: return
+        val dp = state.devicePxPerDp / state.zoom
+        fileTidied(wordAssist.add(stroke, page, strokeStartTimeMs, upMs, dp, cfg.tidyStrength))
+        armWordTimer(cfg)
+    }
+
+    private fun armWordTimer(cfg: ToolConfig) {
+        wordTimer?.let { handler.removeCallbacks(it) }
+        val r = Runnable { onWordRest() }
+        wordTimer = r
+        handler.postDelayed(r, cfg.tidyWaitMs.toLong())
+    }
+
+    private fun onWordRest() {
+        val cfg = wordConfig ?: return
+        if (!wordAssist.waiting) return
+        // Undone, erased, moved or edited since: the ink is no longer what was written.
+        if (history.nextUndo !== wordTop || readOnly) return wordAssist.reset()
+        // Never under a hand that is still busy; the pen's lift or the next check comes back to it.
+        if (mode != PointerMode.IDLE) return armWordTimer(cfg)
+        fileTidied(wordAssist.tidy(cfg.tidyStrength))
+    }
+
+    /** Ink the aligner moved: repaint where it was and where it went, and record it as its own undo step. */
+    private fun fileTidied(edit: WordAssist.Edit?) {
+        if (edit == null) return
+        val page = state.document.pages.firstOrNull { p -> p.items.any { it === edit.strokes[0] } } ?: return
+        val after = edit.strokes.map { it.snapshotGeometry() }
+        edit.strokes.forEachIndexed { i, s -> s.restoreGeometry(edit.before[i]) }
+        val was = edit.strokes.map { it.paintBounds() }.reduce { a, b -> a.union(b) }
+        edit.strokes.forEachIndexed { i, s -> s.restoreGeometry(after[i]) }
+        repairRegion(page, edit.strokes.map { it.paintBounds() }.fold(was) { a, b -> a.union(b) })
+        history.push(TransformItems(edit.strokes, edit.before, after))
+        wordTop = history.nextUndo
+        state.document.dirty = true
+        onContentChanged()
         requestRender()
     }
 

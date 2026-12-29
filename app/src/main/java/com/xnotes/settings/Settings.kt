@@ -440,6 +440,9 @@ data class Settings(
             .put("stabilize", c.stabilize)
             .put("stabilize_trail", c.stabilizeTrail)
             .put("stabilize_crossover", c.stabilizeCrossover)
+            .put("tidy_words", c.tidyWords)
+            .put("tidy_strength", c.tidyStrength)
+            .put("tidy_wait_ms", c.tidyWaitMs)
             .put("taper_enabled", c.taperEnabled)
             .put("taper_min_factor", c.taperMinFactor)
             .put("neon", c.neon)
@@ -478,6 +481,10 @@ data class Settings(
                 stabilize = o.optBoolean("stabilize", d.stabilize),
                 stabilizeTrail = o.optDouble("stabilize_trail", d.stabilizeTrail),
                 stabilizeCrossover = o.optDouble("stabilize_crossover", d.stabilizeCrossover),
+                tidyWords = o.optBoolean("tidy_words", d.tidyWords),
+                tidyStrength = o.optDouble("tidy_strength", d.tidyStrength).coerceIn(0.0, 1.0),
+                tidyWaitMs = o.optDouble("tidy_wait_ms", d.tidyWaitMs)
+                    .coerceIn(ToolConfig.TIDY_WAIT_MIN_MS, ToolConfig.TIDY_WAIT_MAX_MS),
                 taperEnabled = o.optBoolean("taper_enabled", d.taperEnabled),
                 taperMinFactor = o.optDouble("taper_min_factor", d.taperMinFactor),
                 neon = o.optBoolean("neon", d.neon),

@@ -59,6 +59,14 @@ android {
     }
 
     signingConfigs {
+        // The key of the self-built "assist" app, kept in the open so that every build of it installs
+        // over the last one. It proves nothing about who built an APK and signs nothing else.
+        create("assist") {
+            storeFile = file("assist.keystore")
+            storePassword = "xnotes-assist"
+            keyAlias = "assist"
+            keyPassword = "xnotes-assist"
+        }
         if (hasReleaseSigning) {
             create("release") {
                 storeFile = file(keystoreProperties.getProperty("storeFile"))
@@ -85,6 +93,14 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+        }
+        // The app with tidy words, which installs beside the published one and shares nothing with it.
+        create("assist") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("assist")
+            applicationIdSuffix = ".assist"
+            versionNameSuffix = "-assist"
+            matchingFallbacks += "release"
         }
     }
 
