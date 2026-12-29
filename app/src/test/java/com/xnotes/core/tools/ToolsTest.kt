@@ -24,7 +24,7 @@ class ToolsTest {
     }
 
     @Test fun factoryDefaultsMatchSpec() {
-        assertEquals(ToolConfig(3.0, true, 0.35, 0.0), ToolDefaults.configFor(Tool.PEN).copy(rgba = ToolConfig().rgba))
+        assertEquals(ToolConfig(3.0, true, 0.35, 0.0, tidyWords = true), ToolDefaults.configFor(Tool.PEN).copy(rgba = ToolConfig().rgba))
         val cal = ToolDefaults.configFor(Tool.CALLIGRAPHY)
         assertEquals(6.0, cal.baseWidth, 1e-9)
         assertTrue(cal.pressureEnabled)
