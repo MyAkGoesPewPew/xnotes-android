@@ -25,6 +25,7 @@ class InsertRow(val icon: ImageVector, val label: String, val more: Boolean = fa
 /**
  * The Insert button, the same on both bars: one menu, pictures in one group and sound in the other.
  * [imageRows] are the bar's own picture rows, since a note offers more of them than a canvas does;
+ * [onPdf] puts a PDF's pages into a note, and is null on a canvas, which has none.
  * [popups] are menus those rows open, anchored to the button like the menu itself. While this pane
  * records, or a recording's player is open in it, that chip sits beside the button, which stays.
  */
@@ -34,6 +35,7 @@ internal fun InsertButton(
     imageRows: List<InsertRow>,
     onAudioFromFile: () -> Unit,
     onRecord: () -> Unit,
+    onPdf: (() -> Unit)? = null,
     popups: @Composable () -> Unit = {},
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -41,6 +43,10 @@ internal fun InsertButton(
     Box {
         ToolbarIcon(XnotesIcons.paperclip, stringResource(R.string.insert), active = expanded) { expanded = true }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            if (onPdf != null) {
+                InsertMenuRow(XnotesIcons.pdfFile, stringResource(R.string.insert_pdf_ellipsis)) { expanded = false; onPdf() }
+                MenuDivider()
+            }
             MenuCaption(stringResource(R.string.insert_group_image))
             for (row in imageRows) InsertMenuRow(row.icon, row.label, row.more) { expanded = false; row.onPick() }
             MenuDivider()

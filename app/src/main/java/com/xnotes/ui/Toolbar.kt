@@ -87,6 +87,7 @@ fun Toolbar(
     onInsertAudio: () -> Unit = {},
     onRecordAudio: () -> Unit = {},
     onTakePhoto: () -> Unit = {},
+    onInsertPdf: () -> Unit = {},
 ) {
     // The five stroke tools use the designed vector drawables (res/drawable/ic_stroke_*),
     // tinted at the call site like every other icon; the rest use the built-in line set.
@@ -139,6 +140,7 @@ fun Toolbar(
                     onInsertAudio = onInsertAudio,
                     onRecordAudio = onRecordAudio,
                     onTakePhoto = onTakePhoto,
+                    onInsertPdf = onInsertPdf,
                 )
             }
         }
@@ -163,6 +165,7 @@ private fun ToolbarItemView(
     onInsertAudio: () -> Unit,
     onRecordAudio: () -> Unit,
     onTakePhoto: () -> Unit,
+    onInsertPdf: () -> Unit,
 ) {
     when (item) {
         ToolbarItem.HOME -> ToolbarIcon(XnotesIcons.prev, stringResource(R.string.toolbar_home)) { onOpenBackstage() }
@@ -186,7 +189,7 @@ private fun ToolbarItemView(
         ToolbarItem.RULER ->
             ToolbarIcon(XnotesIcons.ruler, stringResource(R.string.tool_ruler), active = editor.rulerVisible) { editor.toggleRuler() }
 
-        ToolbarItem.IMAGE -> NoteInsertMenu(editor, onInsertImage, onTakePhoto, onAddStickers, onInsertAudio, onRecordAudio)
+        ToolbarItem.IMAGE -> NoteInsertMenu(editor, onInsertImage, onTakePhoto, onAddStickers, onInsertAudio, onRecordAudio, onInsertPdf)
 
         ToolbarItem.UNDO -> ToolbarIcon(XnotesIcons.undo, stringResource(R.string.undo), enabled = editor.canUndo, shortcut = Keys.UNDO) { editor.undo() }
         ToolbarItem.REDO -> ToolbarIcon(XnotesIcons.redo, stringResource(R.string.redo), enabled = editor.canRedo, shortcut = Keys.REDO) { editor.redo() }
@@ -467,7 +470,7 @@ internal fun Rule() {
 }
 
 @Composable
-private fun NoteInsertMenu(editor: Editor, onInsertImage: () -> Unit, onTakePhoto: () -> Unit, onAddStickers: () -> Unit, onInsertAudio: () -> Unit, onRecordAudio: () -> Unit) {
+private fun NoteInsertMenu(editor: Editor, onInsertImage: () -> Unit, onTakePhoto: () -> Unit, onAddStickers: () -> Unit, onInsertAudio: () -> Unit, onRecordAudio: () -> Unit, onInsertPdf: () -> Unit) {
     var stickersOpen by remember { mutableStateOf(false) }
     InsertButton(
         owner = editor,
@@ -479,6 +482,7 @@ private fun NoteInsertMenu(editor: Editor, onInsertImage: () -> Unit, onTakePhot
         ),
         onAudioFromFile = onInsertAudio,
         onRecord = onRecordAudio,
+        onPdf = onInsertPdf,
     ) {
         if (stickersOpen) StickersMenu(editor, onAddStickers) { stickersOpen = false }
     }

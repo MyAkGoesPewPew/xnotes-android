@@ -640,7 +640,7 @@ private fun EditorScreen(
         if (uri != null && pane != null) pane.attachAudio(uri)
     }
 
-    // A PDF picked from a page's menu in the side panel; its pages go in right after that page.
+    // A PDF picked from the Insert menu or a page's menu in the side panel; its pages go in right after that page.
     val insertPdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val pending = pendingPdfInsert; pendingPdfInsert = null
         if (uri != null && pending != null) scope.launch { pending.editor.insertPdfAfter(pending.after, uri.toString()) }
@@ -1737,6 +1737,8 @@ private fun PaneBar(editor: Editor, actions: PaneActions, closable: Boolean) {
                 onInsertAudio = { actions.onInsertAudio(editor) },
                 onRecordAudio = { actions.onRecordAudio(editor) },
                 onTakePhoto = { actions.onTakePhoto(editor) },
+                // Right after the page in view, where its own menu in the side panel would put it.
+                onInsertPdf = { actions.onInsertPdf(editor, editor.pageIndex) },
             )
         }
     }

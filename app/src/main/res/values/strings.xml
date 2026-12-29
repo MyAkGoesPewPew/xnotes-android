@@ -832,6 +832,7 @@
     <string name="image_png">Image (PNG)</string>
     <string name="back_save_as">Save as</string>
     <string name="add_page">Add page</string>
+    <string name="insert_pdf_ellipsis">Insert PDF…</string>
     <string name="insert_pdf">Insert PDF</string>
     <string name="erase_page">Erase page</string>
     <string name="share_ellipsis">Share…</string>
