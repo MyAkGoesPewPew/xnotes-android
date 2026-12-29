@@ -1176,11 +1176,15 @@ private fun AnnotationsTab(editor: Editor) {
     val marks = remember(editor.contentVersion) {
         editor.pagesSnapshot().flatMapIndexed { i, page -> page.markups.map { i to it } }
     }
-    if (marks.isEmpty()) {
+    val collectable = remember(editor.contentVersion) { editor.hasHighlights() }
+    if (marks.isEmpty() && !collectable) {
         EmptyHint(stringResource(R.string.no_annotations))
         return
     }
     LazyColumn(Modifier.fillMaxWidth()) {
+        if (collectable && !editor.readOnly) item {
+            MenuItem(stringResource(R.string.collect_highlights), XnotesIcons.markup, onClick = editor::collectHighlights)
+        }
         // Keyed by place: a copied page carries its markups with their ids, so an id can show twice.
         itemsIndexed(marks) { i, (page, mark) ->
             if (i > 0) Box(Modifier.padding(start = 26.dp, end = 8.dp).fillMaxWidth().height(1.dp).background(palette.border.toComposeColor()))

@@ -483,6 +483,7 @@ private fun NoteInsertMenu(editor: Editor, onInsertImage: () -> Unit, onTakePhot
         onAudioFromFile = onInsertAudio,
         onRecord = onRecordAudio,
         onPdf = onInsertPdf,
+        onCollect = if (editor.hasPdf) editor::collectHighlights else null,
     ) {
         if (stickersOpen) StickersMenu(editor, onAddStickers) { stickersOpen = false }
     }

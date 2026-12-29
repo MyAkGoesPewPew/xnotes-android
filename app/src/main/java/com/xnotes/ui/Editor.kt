@@ -149,6 +149,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import com.xnotes.core.model.Stroke
 import com.xnotes.core.model.sourcePoint
 import com.xnotes.core.model.displayRects
 
@@ -1520,7 +1521,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     }
 
     /** The PDF text of note [pages], read where the cache let it go, handed to [then] on the main thread once all is in. */
-    private fun readPdfTexts(pages: IntRange, then: (Map<Int, com.xnotes.core.pdf.PageText>) -> Unit) {
+    private fun readPdfTexts(pages: Iterable<Int>, then: (Map<Int, com.xnotes.core.pdf.PageText>) -> Unit) {
         val got = HashMap<Int, com.xnotes.core.pdf.PageText>()
         val missing = ArrayList<Int>()
         for (p in pages) {
@@ -8330,6 +8331,59 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     }
 
     // --- side-panel page operations (operate on explicit page indices) ---
+
+    /** Whether anything on the note's PDF pages is highlighted, by a mark on its text or by a highlighter. */
+    fun hasHighlights(): Boolean = state.document.pages.any { p ->
+        p.pdfPage != null && (p.markups.isNotEmpty() || p.items.any { it is Stroke && it.tool == Tool.HIGHLIGHTER })
+    }
+
+    /**
+     * Write everything highlighted in the note's PDF onto new pages at its end, each with its colour,
+     * its page number and the note on it, as one undoable step, and go to them.
+     */
+    fun collectHighlights() {
+        val doc = state.document
+        val marked = doc.pages.indices.filter { i ->
+            val p = doc.pages[i]
+            p.pdfPage != null && (p.markups.isNotEmpty() || p.items.any { it is Stroke && it.tool == Tool.HIGHLIGHTER })
+        }
+        if (marked.isEmpty()) {
+            message = appContext.getString(R.string.no_highlights)
+            return
+        }
+        // Held by the page itself: pages can move while the text is read.
+        val pages = marked.associateWith { doc.pages[it] }
+        readPdfTexts(marked) { texts ->
+            if (state.document !== doc) return@readPdfTexts
+            val pt = 72.0 / doc.dpi
+            val entries = marked.flatMap { i ->
+                val page = pages.getValue(i)
+                val ink = page.items.filterIsInstance<Stroke>().filter { it.tool == Tool.HIGHLIGHTER && it.sampleCount > 0 }.map { s ->
+                    val at = List(s.sampleCount) { page.sourcePoint(Pt(s.xAt(it), s.yAt(it)), clamp = true) ?: Pt(s.xAt(it), s.yAt(it)) }
+                    com.xnotes.core.pdf.HighlightDigest.Ink(
+                        s.config.rgba, DoubleArray(at.size) { at[it].x * pt }, DoubleArray(at.size) { at[it].y * pt }, s.config.baseWidth * pt / 2.0,
+                    )
+                }
+                com.xnotes.core.pdf.HighlightDigest.of(i, texts[i], page.markups, ink)
+            }
+            if (entries.isEmpty()) message = appContext.getString(R.string.no_highlights) else addHighlightPages(doc, entries)
+        }
+    }
+
+    private fun addHighlightPages(doc: Document, entries: List<com.xnotes.core.pdf.HighlightDigest.Entry>) {
+        val (w, h) = doc.blankPageSize(doc.pages.lastOrNull())
+        val edge = minOf(w, h) * 0.07
+        val boxes = com.xnotes.core.text.HighlightPages.lay(
+            entries, appContext.getString(R.string.highlights), { appContext.getString(R.string.page_short, it + 1) },
+            appContext.getString(R.string.highlight_no_text), Rect(edge, edge, w - 2 * edge, h - 2 * edge), textMeasurer,
+        )
+        val first = doc.pages.size
+        val steps = boxes.mapIndexed { i, box -> AddPage(doc, Page(w, h).also { it.items.add(box) }, first + i) }
+        steps.forEach { it.redo() }
+        history.push(steps.singleOrNull() ?: CompositeCommand(steps))
+        afterPageEdit()
+        goToPage(first)
+    }
 
     /** Insert a blank page right after [index] (sized from it) and reveal it. */
     fun insertPageAfter(index: Int) {

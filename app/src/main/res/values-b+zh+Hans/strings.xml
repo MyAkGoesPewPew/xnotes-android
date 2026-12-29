@@ -594,6 +594,11 @@
     <string name="image_png">图片（PNG）</string>
     <string name="back_save_as">另存为</string>
     <string name="add_page">添加页面</string>
+    <string name="collect_highlights">汇总高亮</string>
+    <string name="highlights">高亮</string>
+    <string name="page_short">第 %1$d 页</string>
+    <string name="highlight_no_text">此处有高亮，但没有可复制的文字，请查看该页。</string>
+    <string name="no_highlights">还没有可汇总的高亮</string>
     <string name="insert_pdf_ellipsis">插入 PDF…</string>
     <string name="insert_pdf">插入 PDF</string>
     <string name="erase_page">清空页面</string>
