@@ -6,6 +6,7 @@ import com.xnotes.core.model.GeometrySnapshot
 import com.xnotes.core.model.Stroke
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 
 /**
  * Follows the pen word by word and tidies each word once it is finished (see [WordAligner]). A word
@@ -69,14 +70,16 @@ class WordAssist {
         if (box.centerY > base + 0.95 * xh || box.centerY < base - 2.2 * xh) {
             // Another line: it keeps the size of the writing and finds its own height.
             val done = tidy(strength)
-            guide = LineGuide(null, guide.xHeight)
+            guide = LineGuide(null, guide.xHeight, guide.tall)
             start(surface, stroke, box)
             return done
         }
         val wordBox = now.box!!
         val gap = max(box.left - wordBox.right, wordBox.left - box.right)
         // A quick hand has barely left the word; a long pause makes a narrow gap enough.
-        val limit = xh * when {
+        // The first word may start with nothing but tall letters, which would make any space look small.
+        val unit = if (guide.xHeight != null) xh else min(xh, 0.65 * (now.strokes.map { boxOf(it) } + box).maxOf { it.h })
+        val limit = unit * when {
             air < 180 -> 0.85
             air < 450 -> 0.6
             else -> 0.45
@@ -84,7 +87,7 @@ class WordAssist {
         if (gap > limit) {
             val done = tidy(strength)
             // Written well to the left of the word, it starts afresh, as in a table or a label.
-            if (box.right < wordBox.left) guide = LineGuide(null, guide.xHeight)
+            if (box.right < wordBox.left) guide = LineGuide(null, guide.xHeight, guide.tall)
             start(surface, stroke, box)
             return done
         }

@@ -74,6 +74,44 @@ class WordAssistTest {
         assertTrue(foot(w[1]) - foot(w[0]) > 22.0)
     }
 
+    /** An `e`: over the top, down the left and out along the bottom to the right. */
+    private fun e(x: Double, foot: Double, h: Double): Stroke =
+        Stroke(Tool.PEN, ToolDefaults.configFor(Tool.PEN), List(25) {
+            val a = -it / 24.0 * 1.6 * PI
+            Sample(x + 15 + 15 * cos(a), foot - h / 2 + h / 2 * sin(a), 0.5)
+        })
+
+    @Test fun `a low e is lifted though it hangs like a tail`() {
+        val w = listOf(oval(0.0, 100.0, h = 90.0), oval(36.0, 101.0, h = 88.0), e(72.0, 132.0, h = 75.0))
+        val a = WordAssist()
+        w.forEach { a.write(it) }
+        a.tidy(1.0)
+        assertTrue("feet ${w.map(::foot)}", abs(foot(w[2]) - foot(w[0])) < 3.0)
+    }
+
+    @Test fun `a space inside a run of close words is never closed`() {
+        val w = listOf(oval(0.0, 100.0), oval(34.0, 104.0), oval(70.0, 98.0), oval(122.0, 103.0), oval(156.0, 99.0))
+        val a = WordAssist()
+        w.forEach { a.write(it) }
+        a.tidy(1.0)
+        assertTrue(xs(w[3]).min() - xs(w[2]).max() > 18.0)
+    }
+
+    @Test fun `a first word of tall letters ends at its space`() {
+        val a = WordAssist()
+        assertNull(a.write(oval(0.0, 100.0, h = 110.0)))
+        assertNull(a.write(oval(40.0, 106.0, h = 104.0)))
+        assertNotNull(a.write(oval(120.0, 100.0, h = 100.0), air = 300))
+    }
+
+    @Test fun `the default strength levels a word all the way`() {
+        val w = listOf(oval(0.0, 100.0), oval(36.0, 110.0), oval(72.0, 93.0), oval(108.0, 100.0))
+        val a = WordAssist()
+        w.forEach { a.write(it) }
+        a.tidy(0.8)
+        assertTrue(spread(w.map(::foot)) < 1.0)
+    }
+
     @Test fun `the next word starting finishes the one before, on the same line`() {
         val one = listOf(oval(0.0, 100.0), oval(36.0, 106.0), oval(72.0, 98.0))
         val two = listOf(oval(150.0, 114.0), oval(186.0, 118.0), oval(222.0, 112.0))

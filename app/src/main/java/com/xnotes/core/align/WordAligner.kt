@@ -7,7 +7,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 
-/** One pen mark as the aligner sees it: just where its points are. */
+/** One pen mark as the aligner sees it: just where its points are, in the order they were written. */
 class Mark(val xs: DoubleArray, val ys: DoubleArray) {
     val box: Rect = Rect.ltrb(xs.min(), ys.min(), xs.max(), ys.max())
 }
@@ -18,6 +18,8 @@ data class LineGuide(
     val baseline: Double?,
     /** The height of a small letter such as `a`, or null before any word was read. */
     val xHeight: Double?,
+    /** The height of a tall letter such as `h`, or null before two were read in a word. */
+    val tall: Double? = null,
 )
 
 /** How to tidy a word: a transform for each mark, in the order given, and the guide the next word follows. */
@@ -45,6 +47,7 @@ object WordAligner {
         var foot = 0.0
         var standing = false
         var small = false
+        var tall = false
     }
 
     private class Foot(val x: Double, val y: Double)
@@ -57,6 +60,8 @@ object WordAligner {
     fun plan(marks: List<Mark>, guide: LineGuide, strength: Double): AlignPlan? {
         val s = strength.coerceIn(0.0, 1.0)
         if (marks.isEmpty() || s == 0.0) return null
+        // A line that is nearly straight still reads as crooked, so height gets all the way there first.
+        val level = min(1.0, 1.25 * s)
         val xh = xHeight(marks.map { it.box }, guide.xHeight) ?: return null
         // An underline, a circle round a word or a drawn box is no part of a word.
         if (marks.any { it.box.h > 4.5 * xh || (it.box.w > 6.0 * xh && it.box.h < 0.5 * xh) }) return null
@@ -73,7 +78,7 @@ object WordAligner {
         for (l in letters) {
             val at = line.y(l.box.centerX)
             l.foot = median(feetOf(l, marks, xh).map { it.y })
-            l.standing = stands(l, at, xh, few = full.size <= 2)
+            l.standing = stands(l, marks, at, xh, few = full.size <= 2)
         }
         if (full.count { it.standing } * 2 < full.size) return null
 
@@ -81,16 +86,16 @@ object WordAligner {
         val own = line.y(middle)
         val target = guide.baseline?.takeIf { abs(it - own) <= 0.8 * xh } ?: own
 
-        val scales = scales(letters, xh, s)
+        val scales = scales(letters, guide, xh, s)
         val shifts = shifts(letters, scales, xh, s)
-        val shear = line.slope * s
+        val shear = line.slope * level
         val moves = arrayOfNulls<Affine>(marks.size)
         for ((i, l) in letters.withIndex()) {
             val k = scales[i]
             val cx = l.box.centerX
             // A tail or a comma has no foot on the line, so it rides along with the line beneath it.
             val pivot = if (l.standing) l.foot else line.y(cx)
-            val dy = (s * (target - pivot)).coerceIn(-1.2 * xh, 1.2 * xh)
+            val dy = (level * (target - pivot)).coerceIn(-1.2 * xh, 1.2 * xh)
             val t = Affine(
                 k, -k * shear, 0.0, k,
                 cx + shifts[i] - k * cx,
@@ -101,7 +106,7 @@ object WordAligner {
         val smalls = letters.filter { it.small }.map { it.box.h }
         val seen = if (smalls.isEmpty()) xh else median(smalls)
         val nextX = guide.xHeight?.let { 0.7 * it + 0.3 * seen } ?: seen
-        return AlignPlan(moves.map { it!! }, LineGuide(target, nextX))
+        return AlignPlan(moves.map { it!! }, LineGuide(target, nextX, tallAim(letters.filter { it.tall }, guide)))
     }
 
     /**
@@ -212,11 +217,12 @@ object WordAligner {
     }
 
     /** Whether [l] should have its foot on the line at height [at], rather than hang under it or float over it. */
-    private fun stands(l: Letter, at: Double, xh: Double, few: Boolean): Boolean {
+    private fun stands(l: Letter, marks: List<Mark>, at: Double, xh: Double, few: Boolean): Boolean {
         if (l.box.h < 0.5 * xh) return false
         val under = (l.foot - at) / xh
         val top = (at - l.box.top) / xh
         return when {
+            under > 0.2 && under < 0.85 && roundsOff(l, marks) -> true
             // A tail: the body still reaches up to where small letters reach.
             under > 0.2 && top > 0.55 && l.box.h > 1.2 * xh -> false
             // A short y in a hurried hand. Mistaking a low letter for one only leaves it where it was.
@@ -230,17 +236,40 @@ object WordAligner {
         }
     }
 
-    /** Pull small letters toward one height and tall ones toward another, most of the way at most. */
-    private fun scales(letters: List<Letter>, xh: Double, s: Double): DoubleArray {
+    /**
+     * Whether the pen left the letter's lowest point to the right and only a little way up, as it
+     * leaves an a, c, e or u. The tail of a g, j or y goes left from there, and a p goes back up.
+     */
+    private fun roundsOff(l: Letter, marks: List<Mark>): Boolean {
+        val m = marks[l.marks.maxBy { marks[it].box.bottom }]
+        val low = m.ys.indices.maxBy { m.ys[it] }
+        val across = m.xs.last() - m.xs[low]
+        val up = m.ys[low] - m.ys.last()
+        return across > 0.2 * l.box.w && up < 0.6 * l.box.h && m.xs.drop(low).min() > m.xs[low] - 0.1 * l.box.w
+    }
+
+    /** The height to give small letters: this word's own, met halfway by the words before it. */
+    private fun smallAim(small: List<Letter>, guide: LineGuide): Double? = aim(small, guide.xHeight)
+
+    private fun tallAim(tall: List<Letter>, guide: LineGuide): Double? = aim(tall, guide.tall)
+
+    private fun aim(kind: List<Letter>, known: Double?): Double? {
+        val own = if (kind.isEmpty()) return known else median(kind.map { it.box.h })
+        if (known != null) return (own + known) / 2.0
+        return own.takeIf { kind.size >= 2 }
+    }
+
+    /** Pull small letters toward one height and tall ones toward another. */
+    private fun scales(letters: List<Letter>, guide: LineGuide, xh: Double, s: Double): DoubleArray {
         fun single(l: Letter) = l.standing && l.box.w < 1.9 * xh
         val small = letters.filter { single(it) && it.box.h in 0.6 * xh..1.35 * xh }
         val tall = letters.filter { single(it) && it.box.h in 1.5 * xh..2.8 * xh }
         for (l in small) l.small = true
+        for (l in tall) l.tall = true
         val out = DoubleArray(letters.size) { 1.0 }
-        for (kind in listOf(small, tall)) {
-            if (kind.size < 2) continue
-            val aim = median(kind.map { it.box.h })
-            for (l in kind) out[letters.indexOf(l)] = (aim / l.box.h).pow(0.6 * s).coerceIn(0.8, 1.25)
+        for ((kind, aim) in listOf(small to smallAim(small, guide), tall to tallAim(tall, guide))) {
+            if (aim == null) continue
+            for (l in kind) out[letters.indexOf(l)] = (aim / l.box.h).pow(s).coerceIn(0.7, 1.4)
         }
         return out
     }
@@ -252,18 +281,19 @@ object WordAligner {
         if (n < 3) return out
         val gaps = DoubleArray(n - 1) { letters[it + 1].box.left - letters[it].box.right }
         val even = median(gaps.toList()).coerceIn(0.05 * xh, 0.6 * xh)
-        val new = DoubleArray(n - 1) {
-            // Letters written over each other, like a long crossbar over an h, are meant to be.
-            if (gaps[it] < -0.15 * xh) gaps[it] else gaps[it] + 0.6 * s * (even - gaps[it])
-        }
+        // Letters written over each other, like a long crossbar over an h, are meant to be. A gap much
+        // wider than the rest is a space between words written close together, and stays one.
+        val wide = max(0.3 * xh, 2.0 * even)
+        val free = BooleanArray(n - 1) { gaps[it] >= -0.15 * xh && gaps[it] <= wide }
+        val new = DoubleArray(n - 1) { if (free[it]) gaps[it] + s * (even - gaps[it]) else gaps[it] }
         val widths = DoubleArray(n) { letters[it].box.w * scales[it] }
         val spare = (letters[n - 1].box.right - letters[0].box.left) - widths.sum() - new.sum()
-        // Share what the evening gained or lost over all gaps, so the next word still has its room.
-        val share = (spare / (n - 1)).coerceIn(-0.15 * xh, 0.15 * xh)
+        // Share what the evening gained or lost over the evened gaps, so the next word still has its room.
+        val share = (spare / max(1, free.count { it })).coerceIn(-0.15 * xh, 0.15 * xh)
         var x = letters[0].box.left
         for (i in 0 until n) {
             out[i] = x + widths[i] / 2.0 - letters[i].box.centerX
-            if (i < n - 1) x += widths[i] + new[i] + share
+            if (i < n - 1) x += widths[i] + new[i] + if (free[i]) share else 0.0
         }
         return out
     }
