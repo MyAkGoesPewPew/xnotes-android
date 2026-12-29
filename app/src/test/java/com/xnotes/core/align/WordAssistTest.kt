@@ -196,4 +196,63 @@ class WordAssistTest {
         a.reset()
         assertNull(a.tidy(1.0))
     }
+
+    private val ruled = List(10) { it * 80.0 }
+
+    private fun WordAssist.pen(s: Stroke, air: Long = 120): WordAssist.Edit? {
+        val down = clock + air
+        clock = down + 150
+        return add(s, page, down, clock, 1.0, 0.8, ruled)
+    }
+
+    @Test fun `on ruled paper a word sits on the line`() {
+        val w = listOf(oval(0.0, 144.0), oval(36.0, 149.0), oval(72.0, 141.0))
+        val a = WordAssist()
+        w.forEach { a.pen(it) }
+        a.tidy(0.8)
+        w.forEach { assertEquals(160.0, foot(it), 0.5) }
+    }
+
+    @Test fun `letters land on the line one by one, unchanged in size`() {
+        val a = WordAssist()
+        var x = 0.0
+        for (foot in listOf(150.0, 168.0, 155.0, 163.0)) {
+            val s = oval(x, foot, h = 40.0 + x / 12)
+            val h = height(s)
+            a.pen(s, air = 400)
+            a.level(0.8)
+            assertEquals(160.0, foot(s), 0.5)
+            assertEquals(h, height(s), 0.01)
+            assertEquals(x, xs(s).min(), 0.01)
+            assertEquals(160.0, a.baseline!!, 0.01)
+            x += 36.0
+        }
+        assertTrue(a.waiting)
+    }
+
+    @Test fun `writing halfway between two lines stays there`() {
+        val w = listOf(oval(0.0, 199.0), oval(36.0, 202.0), oval(72.0, 200.0))
+        val a = WordAssist()
+        w.forEach { a.pen(it) }
+        a.tidy(0.8)
+        assertEquals(200.0, w.map(::foot).average(), 2.0)
+    }
+
+    @Test fun `the next ruled line down is found again`() {
+        val a = WordAssist()
+        listOf(oval(0.0, 150.0), oval(36.0, 155.0)).forEach { a.pen(it) }
+        val below = listOf(oval(0.0, 232.0), oval(36.0, 236.0), oval(72.0, 229.0))
+        below.forEach { a.pen(it, air = 600); a.level(0.8) }
+        below.forEach { assertEquals(240.0, foot(it), 0.5) }
+    }
+
+    @Test fun `ruled lines are read from a template and dashed midlines are not`() {
+        fun line(y: Double, dash: Double = 0.0) = com.xnotes.core.template.TPrim.Stroke(doubleArrayOf(0.0, y, 200.0, y), false, 0.2, dash, dash)
+        val margin = com.xnotes.core.template.TPrim.Stroke(doubleArrayOf(20.0, 0.0, 20.0, 280.0), false, 0.2, 0.0, 0.0)
+        val out = com.xnotes.core.template.TemplateOutput(
+            listOf(com.xnotes.core.template.TemplateLayer(com.xnotes.core.model.Rgba(0, 0, 0), listOf(line(20.0), line(15.0, 1.0), line(10.0), margin))),
+        )
+        assertEquals(listOf(20.0, 40.0), Ruling.lines(out, 200.0, 2.0))
+        assertEquals(listOf(-40.0, 0.0, 40.0), Ruling.endless(40.0, -30.0, 30.0))
+    }
 }

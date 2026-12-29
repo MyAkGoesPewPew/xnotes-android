@@ -470,6 +470,19 @@ object TemplateLibrary {
         }
     }.getOrDefault(false)
 
+    /** The heights of [page]'s ruled lines in page-local content px, or none for a page that shows a PDF. */
+    fun ruledLines(doc: Document, page: Page, cover: Rect): List<Double> {
+        if (page.pdfPage != null) return emptyList()
+        val t = template(doc, page.resolvedTemplate(doc)) ?: return emptyList()
+        val mm = doc.dpi / 25.4
+        val tp = TemplatePage(
+            page.width / mm, page.height / mm,
+            Rect(cover.x / mm, cover.y / mm, cover.w / mm, cover.h / mm),
+            page.resolvedPatternColor(doc), page.resolvedAccentColor(doc), values(t, doc, page),
+        )
+        return com.xnotes.core.align.Ruling.lines(layouts.layout(t, tp), page.width / mm, mm)
+    }
+
     // --- painting ---
 
     /** [page]'s parameter values from its style chain, lengths converted to template mm. */

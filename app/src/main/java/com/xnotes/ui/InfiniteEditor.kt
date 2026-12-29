@@ -108,6 +108,9 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
 
     val viewport: CanvasViewport get() = view.viewport
 
+    /** The line being written on, over both surfaces, since the canvas's own overlay gives way to wet ink. */
+    private val wordLine = WordGuideView(appContext, view.viewport).also { surfaces.addView(it, android.widget.FrameLayout.LayoutParams(-1, -1)) }
+
     val interaction = InfiniteInteraction(
         viewport = view.viewport,
         requestRender = { view.publish() },
@@ -1937,6 +1940,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
     private fun commitWritten(stroke: Stroke) {
         val under = history.nextUndo
         commitItem(stroke)
+        mainHandler.removeCallbacks(letterDone)
         mainHandler.removeCallbacks(wordRest)
         val cfg = stroke.config
         if (!cfg.tidyWords || !stroke.tool.isStroke || stroke.tool == Tool.HIGHLIGHTER) return wordAssist.reset()
@@ -1944,28 +1948,84 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         wordTop = history.nextUndo
         wordConfig = cfg
         val dp = devicePxPerDp / viewport.zoom
-        fileTidied(wordAssist.add(stroke, document, interaction.strokeStartTimeMs, android.os.SystemClock.uptimeMillis(), dp, cfg.tidyStrength))
-        mainHandler.postDelayed(wordRest, cfg.tidyWaitMs.toLong())
+        val done = wordAssist.add(
+            stroke, document, interaction.strokeStartTimeMs, android.os.SystemClock.uptimeMillis(), dp, cfg.tidyStrength,
+            ruledNear(stroke.bounds()),
+        )
+        fileTidied(done, onto = null)
+        // Once the last word has its own step, this stroke's is no longer on top to be joined to.
+        wordAdd = if (done == null) wordTop else null
+        mainHandler.postDelayed(letterDone, cfg.tidyWaitMs.toLong())
+        showWordGuide(cfg)
+    }
+
+    /** The undo step of the stroke just written, while it is still the newest. */
+    private var wordAdd: com.xnotes.core.history.Command? = null
+    private val letterDone = Runnable { onLetterDone() }
+
+    /** The ruled lines round [ink] as they show at this zoom, or none on plain or dotted paper. */
+    private fun ruledNear(ink: Rect): List<Double> {
+        val bg = document.background
+        if (bg.pattern != com.xnotes.core.model.PagePattern.LINES && bg.pattern != com.xnotes.core.model.PagePattern.GRID) return emptyList()
+        val period = bg.clampedSpacing * com.xnotes.core.infinite.BackgroundPattern.levelMultiplier(bg.clampedSpacing, viewport.zoom)
+        return com.xnotes.core.align.Ruling.endless(period, ink.top - 2 * period, ink.bottom + 2 * period)
+    }
+
+    /** Whether the ink is still as it was written: nothing undone, erased, moved or edited since. */
+    private fun wordHolds(): Boolean {
+        if (history.nextUndo === wordTop) return true
+        wordAssist.reset()
+        wordLine.at = null
+        return false
+    }
+
+    /** Never under a hand that is still busy, nor while the pad is still showing the ink. */
+    private fun wordBusy() = interaction.mode != CanvasPointerMode.IDLE || heldItems.isNotEmpty()
+
+    /** The pen is up between letters: stand them on the line. */
+    private fun onLetterDone() {
+        val cfg = wordConfig ?: return
+        if (!wordAssist.waiting || !wordHolds()) return
+        if (wordBusy()) {
+            mainHandler.postDelayed(letterDone, cfg.tidyWaitMs.toLong())
+            return
+        }
+        fileTidied(wordAssist.level(cfg.tidyStrength), onto = wordAdd)
+        wordAdd = null
+        showWordGuide(cfg)
+        mainHandler.postDelayed(wordRest, ToolConfig.TIDY_REST_MS)
     }
 
     private fun onWordRest() {
         val cfg = wordConfig ?: return
-        if (!wordAssist.waiting) return
-        // Undone, erased, moved or edited since: the ink is no longer what was written.
-        if (history.nextUndo !== wordTop) return wordAssist.reset()
-        // Never under a hand that is still busy, nor while the pad is still showing the ink.
-        if (interaction.mode != CanvasPointerMode.IDLE || heldItems.isNotEmpty()) {
-            mainHandler.postDelayed(wordRest, cfg.tidyWaitMs.toLong())
+        if (!wordAssist.waiting || !wordHolds()) return
+        if (wordBusy()) {
+            mainHandler.postDelayed(wordRest, ToolConfig.TIDY_REST_MS)
             return
         }
-        fileTidied(wordAssist.tidy(cfg.tidyStrength))
+        fileTidied(wordAssist.tidy(cfg.tidyStrength), onto = null)
     }
 
-    /** Ink the aligner moved: re-file it on the canvas and record it as its own undo step. */
-    private fun fileTidied(edit: com.xnotes.core.align.WordAssist.Edit?) {
+    private val hideWordGuide = Runnable { wordLine.at = null }
+
+    private fun showWordGuide(cfg: ToolConfig) {
+        mainHandler.removeCallbacks(hideWordGuide)
+        wordLine.color = palette?.let { com.xnotes.canvas.ChromeInk.over(document.background.paperColor ?: it.paper, it.accent, it.isDark) } ?: InkPalette.DEFAULT
+        wordLine.at = wordAssist.baseline?.takeIf { cfg.tidyGuide }
+        if (wordLine.at != null) mainHandler.postDelayed(hideWordGuide, ToolConfig.TIDY_GUIDE_MS)
+    }
+
+    /**
+     * Ink the aligner moved: re-file it on the canvas. It joins the step [onto] when that is still
+     * the newest, so levelling a letter costs no undo of its own.
+     */
+    private fun fileTidied(edit: com.xnotes.core.align.WordAssist.Edit?, onto: com.xnotes.core.history.Command?) {
         if (edit == null) return
         document.itemsChanged(edit.strokes)
-        history.push(selection.commandFor(edit.strokes, edit.before))
+        val move = selection.commandFor(edit.strokes, edit.before)
+        val joined = onto != null && history.nextUndo === onto
+        if (joined) history.takeLastWhile { it === onto }
+        history.push(if (joined) com.xnotes.core.history.LevelledStroke(onto!!, move) else move)
         wordTop = history.nextUndo
         markDirty()
         refresh()
@@ -2448,6 +2508,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
     }
 
     private fun onViewChanged() {
+        wordLine.invalidate()
         if (editingLabel != null) refreshField()
         // The connection marks are sized for the screen and only cover what is on it.
         if (interaction.marking) publishOverlay()

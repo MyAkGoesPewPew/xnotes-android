@@ -1150,7 +1150,9 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         onContextMenu = { vp, content, locked -> contextMenu = ContextMenuTarget(vp.x, vp.y, content, locked) },
         onAddPageAtEnd = { addPageAtEnd() },
         onHaptic = { runCatching { view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) } },
-    )
+    ).also { c ->
+        c.ruledLines = { page -> TemplateLibrary.ruledLines(state.document, page, state.footprint(page)) }
+    }
 
     /**
      * Accents from a physical keyboard's dead keys, composed through the layout the user

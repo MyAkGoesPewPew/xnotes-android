@@ -442,7 +442,8 @@ data class Settings(
             .put("stabilize_crossover", c.stabilizeCrossover)
             .put("tidy_words", c.tidyWords)
             .put("tidy_strength", c.tidyStrength)
-            .put("tidy_wait_ms", c.tidyWaitMs)
+            .put("tidy_level_ms", c.tidyWaitMs)
+            .put("tidy_guide", c.tidyGuide)
             .put("taper_enabled", c.taperEnabled)
             .put("taper_min_factor", c.taperMinFactor)
             .put("neon", c.neon)
@@ -483,7 +484,8 @@ data class Settings(
                 stabilizeCrossover = o.optDouble("stabilize_crossover", d.stabilizeCrossover),
                 tidyWords = o.optBoolean("tidy_words", d.tidyWords),
                 tidyStrength = o.optDouble("tidy_strength", d.tidyStrength).coerceIn(0.0, 1.0),
-                tidyWaitMs = o.optDouble("tidy_wait_ms", d.tidyWaitMs)
+                tidyGuide = o.optBoolean("tidy_guide", d.tidyGuide),
+                tidyWaitMs = o.optDouble("tidy_level_ms", d.tidyWaitMs)
                     .coerceIn(ToolConfig.TIDY_WAIT_MIN_MS, ToolConfig.TIDY_WAIT_MAX_MS),
                 taperEnabled = o.optBoolean("taper_enabled", d.taperEnabled),
                 taperMinFactor = o.optDouble("taper_min_factor", d.taperMinFactor),

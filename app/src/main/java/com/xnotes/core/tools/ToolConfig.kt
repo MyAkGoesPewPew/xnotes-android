@@ -119,8 +119,10 @@ data class ToolConfig(
     val tidyWords: Boolean = false,
     /** Tidy words: how far a word is taken toward straight and even, 0 to 1. */
     val tidyStrength: Double = DEFAULT_TIDY_STRENGTH,
-    /** Tidy words: how long the pen rests before the last word is tidied, in ms. */
+    /** Tidy words: how long the pen is up before the letters so far are stood on the line, in ms. */
     val tidyWaitMs: Double = DEFAULT_TIDY_WAIT_MS,
+    /** Tidy words: show the line being written on while the pen writes. */
+    val tidyGuide: Boolean = true,
     /** Translucent ink: draw at [opacity]; every stroke tool but the highlighter, which has [highlighterAlpha]. */
     val opacityEnabled: Boolean = false,
     /** Ink opacity in [OPACITY_MIN, 1]. Only used when [opacityEnabled]. */
@@ -129,9 +131,15 @@ data class ToolConfig(
     companion object {
         const val DEFAULT_MARKUP_INTENSITY = 0.9
         const val DEFAULT_TIDY_STRENGTH = 0.8
-        const val DEFAULT_TIDY_WAIT_MS = 700.0
-        const val TIDY_WAIT_MIN_MS = 300.0
+        const val DEFAULT_TIDY_WAIT_MS = 300.0
+        const val TIDY_WAIT_MIN_MS = 100.0
         const val TIDY_WAIT_MAX_MS = 2000.0
+
+        /** How much longer the pen rests before a word counts as done and is evened, in ms. */
+        const val TIDY_REST_MS = 700L
+
+        /** How long the guide line stays once the pen is up, in ms. */
+        const val TIDY_GUIDE_MS = 2500L
         const val MARKUP_INTENSITY_MIN = 0.1
         const val OPACITY_MIN = 0.1
     }

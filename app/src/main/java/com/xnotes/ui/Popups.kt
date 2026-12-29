@@ -128,6 +128,7 @@ fun ToolConfigPopup(editor: ToolPopupHost, tool: Tool, onDismiss: () -> Unit) {
     var crossover by remember { mutableStateOf(ToolConversions.dpPerSToCrossover(base.stabilizeCrossover).toFloat()) }
     var tidy by remember { mutableStateOf(base.tidyWords) }
     var tidyStrength by remember { mutableStateOf((base.tidyStrength * 100).toFloat()) }
+    var tidyGuide by remember { mutableStateOf(base.tidyGuide) }
     var tidyWait by remember { mutableStateOf((base.tidyWaitMs / 1000).toFloat()) }
 
     fun current(): ToolConfig {
@@ -162,6 +163,7 @@ fun ToolConfigPopup(editor: ToolPopupHost, tool: Tool, onDismiss: () -> Unit) {
             stabilizeCrossover = ToolConversions.crossoverToDpPerS(crossover.toDouble()),
             tidyWords = tidy,
             tidyStrength = tidyStrength.toDouble() / 100.0,
+            tidyGuide = tidyGuide,
             tidyWaitMs = tidyWait.toDouble() * 1000.0,
             opacityEnabled = faded,
             opacity = op,
@@ -234,7 +236,8 @@ fun ToolConfigPopup(editor: ToolPopupHost, tool: Tool, onDismiss: () -> Unit) {
                 MenuSwitch(stringResource(R.string.caption_tidy_words), tidy) { tidy = it; emit() }
                 if (tidy) {
                     MenuSlider(stringResource(R.string.caption_strength), tidyStrength, 0f..100f, child = true) { tidyStrength = it; emit() }
-                    MenuSlider(stringResource(R.string.caption_tidy_wait), tidyWait, 0.3f..2f, step = 0.1f, child = true) { tidyWait = it; emit() }
+                    MenuSlider(stringResource(R.string.caption_tidy_wait), tidyWait, 0.1f..2f, step = 0.1f, child = true) { tidyWait = it; emit() }
+                    MenuSwitch(stringResource(R.string.caption_tidy_guide), tidyGuide) { tidyGuide = it; emit() }
                 }
             }
         })

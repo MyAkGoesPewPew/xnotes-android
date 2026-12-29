@@ -72,6 +72,7 @@
     <string name="caption_strength">强度</string>
     <string name="caption_crossover">慢速阈值</string>
     <string name="caption_tidy_words">整理字迹</string>
+    <string name="caption_tidy_guide">参考线</string>
     <string name="caption_tidy_wait">等待（秒）</string>
     <string name="caption_neon">发光效果</string>
     <string name="tape_straight">直线</string>

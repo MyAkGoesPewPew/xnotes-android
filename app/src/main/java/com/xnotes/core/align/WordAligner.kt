@@ -56,8 +56,12 @@ object WordAligner {
         fun y(x: Double) = at0 + slope * x
     }
 
-    /** [strength] runs from 0, no change, to 1, fully straight and even. */
-    fun plan(marks: List<Mark>, guide: LineGuide, strength: Double): AlignPlan? {
+    /**
+     * [strength] runs from 0, no change, to 1, fully straight and even. The first word of a line
+     * stands on the nearest of the paper's [lines], if it has any. With [even] off the letters only
+     * go up or down, which is what suits a word still being written.
+     */
+    fun plan(marks: List<Mark>, guide: LineGuide, strength: Double, lines: List<Double> = emptyList(), even: Boolean = true): AlignPlan? {
         val s = strength.coerceIn(0.0, 1.0)
         if (marks.isEmpty() || s == 0.0) return null
         // A line that is nearly straight still reads as crooked, so height gets all the way there first.
@@ -70,10 +74,11 @@ object WordAligner {
         if (letters.size == 1 && letters[0].box.h < 0.15 * letters[0].box.w) return null
         val full = letters.filter { it.box.h >= 0.5 * xh }
         if (full.isEmpty()) return null
-        if (full.size == 1 && full[0].box.w < 1.9 * xh && guide.baseline == null) return null
+        val known = guide.baseline ?: Ruling.near(lines, median(full.map { it.box.bottom }))
+        if (full.size == 1 && full[0].box.w < 1.9 * xh && known == null) return null
 
         val feet = full.flatMap { feetOf(it, marks, xh) }
-        val line = baseline(feet, xh, guide.baseline) ?: return null
+        val line = baseline(feet, xh, known) ?: return null
 
         for (l in letters) {
             val at = line.y(l.box.centerX)
@@ -84,10 +89,11 @@ object WordAligner {
 
         val middle = (letters.first().box.left + letters.last().box.right) / 2.0
         val own = line.y(middle)
-        val target = guide.baseline?.takeIf { abs(it - own) <= 0.8 * xh } ?: own
+        val target = guide.baseline?.takeIf { abs(it - own) <= 0.8 * xh } ?: Ruling.near(lines, own) ?: own
 
-        val scales = scales(letters, guide, xh, s)
-        val shifts = shifts(letters, scales, xh, s)
+        val sized = scales(letters, guide, xh, s)
+        val scales = if (even) sized else DoubleArray(letters.size) { 1.0 }
+        val shifts = if (even) shifts(letters, scales, xh, s) else DoubleArray(letters.size)
         val shear = line.slope * level
         val moves = arrayOfNulls<Affine>(marks.size)
         for ((i, l) in letters.withIndex()) {

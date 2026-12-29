@@ -22,15 +22,23 @@ class WordAssist {
     private class Word(val surface: Any) {
         val strokes = ArrayList<Stroke>()
         var box: Rect? = null
+        /** Holds ink that has not been evened. */
         var fresh = false
+
+        /** Holds ink that has not even been levelled. */
+        var loose = false
     }
 
     private var word: Word? = null
     private var guide = LineGuide(null, null)
     private var lastUpMs = 0L
+    private var lines: List<Double> = emptyList()
 
     /** Whether a finished stroke is waiting to be tidied. */
     val waiting: Boolean get() = word?.fresh == true
+
+    /** The height the line being written stands on, for the guide line, or null before it is known. */
+    val baseline: Double? get() = guide.baseline
 
     /** Forget the word and the line, leaving their ink as it is. */
     fun reset() {
@@ -41,9 +49,18 @@ class WordAssist {
     /**
      * Take in a finished [stroke] drawn on [surface] (its page or canvas) from [downMs] to [upMs].
      * [dp] is how many content units a dp was when it was drawn. When the stroke starts a new word,
-     * the one before is tidied and returned.
+     * the one before is tidied and returned. [ruled] holds the heights of the paper's lines.
      */
-    fun add(stroke: Stroke, surface: Any, downMs: Long, upMs: Long, dp: Double, strength: Double): Edit? {
+    fun add(
+        stroke: Stroke, surface: Any, downMs: Long, upMs: Long, dp: Double, strength: Double,
+        ruled: List<Double> = emptyList(),
+    ): Edit? {
+        val done = place(stroke, surface, downMs, upMs, dp, strength)
+        lines = ruled
+        return done
+    }
+
+    private fun place(stroke: Stroke, surface: Any, downMs: Long, upMs: Long, dp: Double, strength: Double): Edit? {
         val box = boxOf(stroke)
         val now = word
         val air = downMs - lastUpMs
@@ -95,13 +112,26 @@ class WordAssist {
         return null
     }
 
-    /** The pen has rested: tidy the word so far, or null when there is nothing to do. */
+    /** The pen lifted between letters: stand what is there on the line, leaving size and spacing for [tidy]. */
+    fun level(strength: Double): Edit? {
+        val w = word ?: return null
+        if (!w.loose) return null
+        w.loose = false
+        return settle(w, strength, even = false)
+    }
+
+    /** The word is done, or the pen has rested: tidy it, or null when there is nothing to do. */
     fun tidy(strength: Double): Edit? {
         val w = word ?: return null
         if (!w.fresh) return null
         w.fresh = false
+        w.loose = false
+        return settle(w, strength, even = true)
+    }
+
+    private fun settle(w: Word, strength: Double, even: Boolean): Edit? {
         val strokes = w.strokes.toList()
-        val plan = WordAligner.plan(strokes.map { markOf(it) }, guide, strength) ?: return null
+        val plan = WordAligner.plan(strokes.map { markOf(it) }, guide, strength, lines, even) ?: return null
         guide = plan.guide
         val small = 0.02 * (plan.guide.xHeight ?: 1.0)
         val moved = strokes.indices.any { i ->
@@ -132,6 +162,7 @@ class WordAssist {
         w.strokes += stroke
         w.box = w.box?.union(box) ?: box
         w.fresh = true
+        w.loose = true
     }
 
     private fun markOf(s: Stroke) =

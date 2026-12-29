@@ -33,6 +33,7 @@ import com.xnotes.core.history.ResizeItem
 import com.xnotes.core.history.RestyleItems
 import com.xnotes.core.history.RestyleBox
 import com.xnotes.core.history.TransferItems
+import com.xnotes.core.history.LevelledStroke
 import com.xnotes.core.history.TransformItems
 import com.xnotes.core.model.CanvasItem
 import com.xnotes.core.model.ConnectorDraft
@@ -1687,29 +1688,91 @@ class InteractionController(
         wordConfig = cfg
         val page = state.document.pages.getOrNull(pageIndex) ?: return
         val dp = state.devicePxPerDp / state.zoom
-        fileTidied(wordAssist.add(stroke, page, strokeStartTimeMs, upMs, dp, cfg.tidyStrength))
-        armWordTimer(cfg)
+        val ruled = ruledLines?.invoke(page).orEmpty()
+        val done = wordAssist.add(stroke, page, strokeStartTimeMs, upMs, dp, cfg.tidyStrength, ruled)
+        fileTidied(done, onto = null)
+        // Once the last word has its own step, this stroke's is no longer on top to be joined to.
+        wordAdd = if (done == null) wordTop else null
+        wordPage = pageIndex
+        armWordTimer(cfg.tidyWaitMs.toLong()) { onLetterDone() }
+        showWordGuide(cfg)
     }
 
-    private fun armWordTimer(cfg: ToolConfig) {
+    /** The paper's ruled lines on a page, installed by the host, which knows the templates. */
+    var ruledLines: ((Page) -> List<Double>)? = null
+
+    /** The undo step of the stroke just written, while it is still the newest. */
+    private var wordAdd: Command? = null
+    private var wordPage = -1
+
+    /** Where the guide line runs: its page and height there, or null while it is hidden. */
+    private var wordGuide: Pair<Int, Double>? = null
+    private val hideWordGuide = Runnable {
+        wordGuide = null
+        requestRender()
+    }
+
+    private fun armWordTimer(ms: Long, then: () -> Unit) {
         wordTimer?.let { handler.removeCallbacks(it) }
-        val r = Runnable { onWordRest() }
+        val r = Runnable(then)
         wordTimer = r
-        handler.postDelayed(r, cfg.tidyWaitMs.toLong())
+        handler.postDelayed(r, ms)
+    }
+
+    /** Whether the ink is still as it was written: nothing undone, erased, moved or edited since. */
+    private fun wordHolds(): Boolean {
+        if (history.nextUndo === wordTop && !readOnly) return true
+        wordAssist.reset()
+        wordGuide = null
+        requestRender()
+        return false
+    }
+
+    /** The pen is up between letters: stand them on the line. */
+    private fun onLetterDone() {
+        val cfg = wordConfig ?: return
+        if (!wordAssist.waiting || !wordHolds()) return
+        // Never under a hand that is still busy; the pen's lift comes back to it.
+        if (mode != PointerMode.IDLE) return armWordTimer(cfg.tidyWaitMs.toLong()) { onLetterDone() }
+        fileTidied(wordAssist.level(cfg.tidyStrength), onto = wordAdd)
+        wordAdd = null
+        showWordGuide(cfg)
+        armWordTimer(ToolConfig.TIDY_REST_MS) { onWordRest() }
     }
 
     private fun onWordRest() {
         val cfg = wordConfig ?: return
-        if (!wordAssist.waiting) return
-        // Undone, erased, moved or edited since: the ink is no longer what was written.
-        if (history.nextUndo !== wordTop || readOnly) return wordAssist.reset()
-        // Never under a hand that is still busy; the pen's lift or the next check comes back to it.
-        if (mode != PointerMode.IDLE) return armWordTimer(cfg)
-        fileTidied(wordAssist.tidy(cfg.tidyStrength))
+        if (!wordAssist.waiting || !wordHolds()) return
+        if (mode != PointerMode.IDLE) return armWordTimer(ToolConfig.TIDY_REST_MS) { onWordRest() }
+        fileTidied(wordAssist.tidy(cfg.tidyStrength), onto = null)
     }
 
-    /** Ink the aligner moved: repaint where it was and where it went, and record it as its own undo step. */
-    private fun fileTidied(edit: WordAssist.Edit?) {
+    private fun showWordGuide(cfg: ToolConfig) {
+        handler.removeCallbacks(hideWordGuide)
+        val was = wordGuide
+        wordGuide = wordAssist.baseline?.takeIf { cfg.tidyGuide }?.let { wordPage to it }
+        if (wordGuide != null) handler.postDelayed(hideWordGuide, ToolConfig.TIDY_GUIDE_MS)
+        if (wordGuide != was) requestRender()
+    }
+
+    /** The line being written on, across the page, faint enough to write over. */
+    private fun drawWordGuide(r: Renderer) {
+        val (pi, y) = wordGuide ?: return
+        val page = state.pageRects.getOrNull(pi) ?: return
+        if (state.rotationDeg != 0) return
+        val at = state.fromPageSpace(pi, Pt(0.0, y)).y
+        val inset = 8.0 * state.devicePxPerDp / state.zoom
+        val seen = state.visibleContentRect()
+        val left = maxOf(page.left, seen.left) + inset
+        val right = minOf(page.right, seen.right) - inset
+        if (right > left) r.strokePolyline(listOf(Pt(left, at), Pt(right, at)), Pen(chrome.scaleAlpha(0.7), 1.0 * state.devicePxPerDp, cosmetic = true))
+    }
+
+    /**
+     * Ink the aligner moved: repaint where it was and where it went. It joins the step [onto] when
+     * that is still the newest, so levelling a letter costs no undo of its own.
+     */
+    private fun fileTidied(edit: WordAssist.Edit?, onto: Command?) {
         if (edit == null) return
         val page = state.document.pages.firstOrNull { p -> p.items.any { it === edit.strokes[0] } } ?: return
         val after = edit.strokes.map { it.snapshotGeometry() }
@@ -1717,7 +1780,10 @@ class InteractionController(
         val was = edit.strokes.map { it.paintBounds() }.reduce { a, b -> a.union(b) }
         edit.strokes.forEachIndexed { i, s -> s.restoreGeometry(after[i]) }
         repairRegion(page, edit.strokes.map { it.paintBounds() }.fold(was) { a, b -> a.union(b) })
-        history.push(TransformItems(edit.strokes, edit.before, after))
+        val move = TransformItems(edit.strokes, edit.before, after)
+        val joined = onto != null && history.nextUndo === onto
+        if (joined) history.takeLastWhile { it === onto }
+        history.push(if (joined) LevelledStroke(onto!!, move) else move)
         wordTop = history.nextUndo
         state.document.dirty = true
         onContentChanged()
@@ -5041,6 +5107,8 @@ class InteractionController(
                     }
                 }
             }
+
+            drawWordGuide(r)
 
             // Live in-progress stroke / shape preview, clipped to its page. The stroke goes through
             // the wet cache, which blits whatever has stopped moving instead of refilling it.

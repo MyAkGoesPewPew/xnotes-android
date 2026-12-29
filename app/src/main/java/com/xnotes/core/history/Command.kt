@@ -428,6 +428,27 @@ class CompositeCommand(private val commands: List<Command>) : Command {
     override fun reshaped(): List<Page> = commands.flatMap { it.reshaped() }
 }
 
+/**
+ * A finished stroke and the levelling that followed it, as the one step undo takes back. It adds
+ * nothing new itself: [add] was already told of when it was pushed.
+ */
+class LevelledStroke(private val add: Command, private val move: Command) : Command {
+    override fun redo() {
+        add.redo()
+        move.redo()
+    }
+
+    override fun undo() {
+        move.undo()
+        add.undo()
+    }
+
+    override fun touched(locate: (CanvasItem) -> Page?): List<Pair<Page, CanvasItem>>? {
+        val a = add.touched(locate) ?: return null
+        return a + (move.touched(locate) ?: return null)
+    }
+}
+
 /** Items put in group [group] together, or taken out of their groups with null. Nothing changes how they look. */
 class Regroup(private val items: List<CanvasItem>, private val group: Int?) : Command {
     private val before = items.map { it.group }
