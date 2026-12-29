@@ -49,6 +49,8 @@ object FontCatalog {
         Family(FontFace("Roboto"), "roboto", mono = false, variable = true),
         Family(FontFace("Source Sans 3"), "source-sans-3", mono = false, variable = true),
         Family(FontFace("Ubuntu"), "ubuntu", mono = false, variable = false),
+        // Drawn to Georgia's widths, for those who miss it: Georgia itself may not be bundled.
+        Family(FontFace("Gelasio"), "gelasio", mono = false, variable = false),
         Family(FontFace("Lora"), "lora", mono = false, variable = true),
         Family(FontFace("Playfair Display"), "playfair-display", mono = false, variable = true),
         Family(FontFace("Fira Code"), "fira-code", mono = true, variable = true, hasItalic = false),
