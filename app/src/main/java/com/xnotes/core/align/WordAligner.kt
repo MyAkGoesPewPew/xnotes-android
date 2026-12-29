@@ -3,6 +3,7 @@ package com.xnotes.core.align
 import com.xnotes.core.geometry.Affine
 import com.xnotes.core.geometry.Rect
 import kotlin.math.abs
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -46,6 +47,9 @@ object WordAligner {
     private class Letter(val marks: MutableList<Int>, var box: Rect) {
         var foot = 0.0
         var standing = false
+
+        /** Hangs under the line by its nature. */
+        var tail = false
         var small = false
         var tall = false
     }
@@ -66,7 +70,7 @@ object WordAligner {
         if (marks.isEmpty() || s == 0.0) return null
         // A line that is nearly straight still reads as crooked, so height gets all the way there first.
         val level = min(1.0, 1.25 * s)
-        val xh = xHeight(marks.map { it.box }, guide.xHeight) ?: return null
+        val xh = guide.xHeight ?: xHeight(heights(marks)) ?: return null
         // An underline, a circle round a word or a drawn box is no part of a word.
         if (marks.any { it.box.h > 4.5 * xh || (it.box.w > 6.0 * xh && it.box.h < 0.5 * xh) }) return null
 
@@ -78,14 +82,17 @@ object WordAligner {
         if (full.size == 1 && full[0].box.w < 1.9 * xh && known == null) return null
 
         val feet = full.flatMap { feetOf(it, marks, xh) }
-        val line = baseline(feet, xh, known) ?: return null
+        // Letters already standing on the line settle it, however much a tail or a slip beside them disagrees.
+        val placed = if (known == null) 0 else full.count { l -> abs(median(feetOf(l, marks, xh).map { it.y }) - known) <= 0.2 * xh }
+        val line = if (known != null && placed * 3 >= full.size) Line(0.0, known) else baseline(feet, xh, known) ?: return null
 
         for (l in letters) {
             val at = line.y(l.box.centerX)
             l.foot = median(feetOf(l, marks, xh).map { it.y })
-            l.standing = stands(l, marks, at, xh, few = full.size <= 2)
+            l.tail = hangs(l, marks, at, xh, few = full.size <= 2)
+            l.standing = !l.tail && stands(l, at, xh)
         }
-        if (full.count { it.standing } * 2 < full.size) return null
+        if (full.count { it.standing || it.tail } * 2 < full.size) return null
 
         val middle = (letters.first().box.left + letters.last().box.right) / 2.0
         val own = line.y(middle)
@@ -94,11 +101,12 @@ object WordAligner {
         val sized = scales(letters, guide, xh, s)
         val scales = if (even) sized else DoubleArray(letters.size) { 1.0 }
         val shifts = if (even) shifts(letters, scales, xh, s) else DoubleArray(letters.size)
-        val shear = line.slope * level
         val moves = arrayOfNulls<Affine>(marks.size)
         for ((i, l) in letters.withIndex()) {
             val k = scales[i]
             val cx = l.box.centerX
+            // Only a run of joined letters runs downhill in itself; a letter alone would just lean over.
+            val shear = if (l.box.w > 1.6 * xh) line.slope * level else 0.0
             // A tail or a comma has no foot on the line, so it rides along with the line beneath it.
             val pivot = if (l.standing) l.foot else line.y(cx)
             val dy = (level * (target - pivot)).coerceIn(-1.2 * xh, 1.2 * xh)
@@ -109,24 +117,31 @@ object WordAligner {
             )
             for (m in l.marks) moves[m] = t
         }
-        val smalls = letters.filter { it.small }.map { it.box.h }
-        val seen = if (smalls.isEmpty()) xh else median(smalls)
-        val nextX = guide.xHeight?.let { 0.7 * it + 0.3 * seen } ?: seen
-        return AlignPlan(moves.map { it!! }, LineGuide(target, nextX, tallAim(letters.filter { it.tall }, guide)))
+        return AlignPlan(moves.map { it!! }, LineGuide(target, xh, tallAim(letters.filter { it.tall }, guide)))
     }
 
     /**
-     * The height of a small letter, from the heights of the marks: a word mixes small letters, tall
-     * ones and dots, so it is a little under the middle of the ones that are not dots. [known], from
-     * the words before, steadies it, since a short word may hold no small letter at all.
+     * The height of a small letter, from the [heights] of letters written lately. Writing has small
+     * letters and tall ones (capitals, stems and letters with tails), so when the heights fall into
+     * two groups it is the middle of the lower one. A single group is taken for small letters.
      */
-    fun xHeight(boxes: List<Rect>, known: Double?): Double? {
-        val tallest = boxes.maxOfOrNull { it.h } ?: return known
-        val hs = boxes.map { it.h }.filter { it > 0.3 * tallest }.sorted()
-        if (hs.isEmpty() || tallest <= 0.0) return known
-        val seen = hs[((hs.size - 1) * 0.35).toInt()]
-        if (known == null) return seen
-        return if (seen in 0.55 * known..1.8 * known) 0.7 * known + 0.3 * seen else known
+    fun xHeight(heights: List<Double>): Double? {
+        val tallest = heights.maxOrNull()?.takeIf { it > 0.0 } ?: return null
+        val hs = heights.filter { it > 0.25 * tallest }.sorted()
+        val logs = hs.map { ln(it) }
+        fun spread(v: List<Double>): Double = v.average().let { m -> v.sumOf { (it - m) * (it - m) } }
+        val cut = (1 until hs.size).minByOrNull { spread(logs.subList(0, it)) + spread(logs.subList(it, logs.size)) } ?: return median(hs)
+        val low = hs.subList(0, cut)
+        val high = hs.subList(cut, hs.size)
+        // One runt among many is a slip of the pen, not the size of the writing.
+        if (median(high) < 1.35 * median(low) || low.size * 8 < hs.size) return median(hs)
+        return median(low)
+    }
+
+    /** The heights of the letters [marks] make up, dots and dashes left out. */
+    fun heights(marks: List<Mark>): List<Double> {
+        val tallest = marks.maxOfOrNull { it.box.h } ?: return emptyList()
+        return letters(marks, 0.6 * tallest).map { it.box.h }.filter { it > 0.25 * tallest }
     }
 
     /** Group marks into letters, left to right: crossbars, dots and second strokes join what they belong to. */
@@ -207,7 +222,14 @@ object WordAligner {
             if (abs(m) <= MAX_SLOPE) tries += Line(m, feet[i].y - m * feet[i].x)
         }
         fun near(l: Line) = feet.filter { abs(it.y - l.y(it.x)) <= tol }
+        // A tail at the end of a word must not pass for the word running downhill.
+        if (known != null) {
+            val flat = Line(0.0, known)
+            if (near(flat).size * 3 >= feet.size) return flat
+        }
         val mid = feet.map { it.x }.average()
+        // Too little written to outvote the line it is on.
+        if (known != null && tries.none { near(it).size >= 2 }) return Line(0.0, known)
         // More feet win; then a flatter line, one nearer the words before, and the higher one, since tails only hang down.
         val best = tries.filter { it.slope == 0.0 || near(it).size >= 3 }.maxByOrNull { l ->
             val off = if (known == null) 0.0 else min(abs(l.y(mid) - known) / xh, 1.0)
@@ -222,18 +244,30 @@ object WordAligner {
         return Line(m, my - m * mx)
     }
 
-    /** Whether [l] should have its foot on the line at height [at], rather than hang under it or float over it. */
-    private fun stands(l: Letter, marks: List<Mark>, at: Double, xh: Double, few: Boolean): Boolean {
+    /** Whether [l], with the line at height [at], is a letter with a tail under it: g, j, p, q or y. */
+    private fun hangs(l: Letter, marks: List<Mark>, at: Double, xh: Double, few: Boolean): Boolean {
         if (l.box.h < 0.5 * xh) return false
         val under = (l.foot - at) / xh
         val top = (at - l.box.top) / xh
+        val tall = l.box.h / xh
         return when {
-            under > 0.2 && under < 0.85 && roundsOff(l, marks) -> true
-            // A tail: the body still reaches up to where small letters reach.
-            under > 0.2 && top > 0.55 && l.box.h > 1.2 * xh -> false
+            under > 0.2 && under < 0.85 && roundsOff(l, marks) -> false
+            under > 0.12 && top > 0.3 && hooksLeft(l, marks) -> true
+            // Reaching well over small letters it is an h or a t that slipped, unless it hangs deep.
+            under < 0.35 && top > 1.3 -> false
+            // The body still reaches up to where small letters reach.
+            under > 0.2 && top > 0.55 && tall > 1.2 -> true
             // A short y in a hurried hand. Mistaking a low letter for one only leaves it where it was.
             // With two letters there is nothing to tell it by, so it takes less to be one.
-            under > 0.35 && top > 0.35 && l.box.h > (if (few) 0.95 else 1.1) * xh -> false
+            else -> under > 0.35 && top > 0.35 && tall > (if (few) 0.95 else 1.1)
+        }
+    }
+
+    /** Whether [l], which has no tail, should have its foot on the line at height [at], rather than float over it. */
+    private fun stands(l: Letter, at: Double, xh: Double): Boolean {
+        if (l.box.h < 0.5 * xh) return false
+        val under = (l.foot - at) / xh
+        return when {
             under > 1.1 -> false
             // Lifted off the line, a whole letter drops back; a quote or a small raised figure stays up.
             under < -1.0 -> false
@@ -252,6 +286,36 @@ object WordAligner {
         val across = m.xs.last() - m.xs[low]
         val up = m.ys[low] - m.ys.last()
         return across > 0.2 * l.box.w && up < 0.6 * l.box.h && m.xs.drop(low).min() > m.xs[low] - 0.1 * l.box.w
+    }
+
+    /**
+     * Whether the letter ends in one long stroke down that hooks to the left, as a g, j or y does.
+     * An s or a 5 ends to the left too, but swings right on its way down.
+     */
+    private fun hooksLeft(l: Letter, marks: List<Mark>): Boolean {
+        val m = marks[l.marks.maxBy { marks[it].box.bottom }]
+        val h = m.box.h
+        val end = m.ys.lastIndex
+        if (end < 4 || h <= 0.0) return false
+        val low = m.ys.indices.maxBy { m.ys[it] }
+        if (m.ys[low] - m.ys[end] > 0.35 * h) return false
+        // Back up the stroke from its lowest point to where the way down began.
+        var from = low
+        var i = low
+        while (i > 0 && m.ys[i - 1] <= m.ys[from] + 0.12 * h) {
+            i--
+            if (m.ys[i] < m.ys[from]) from = i
+        }
+        if (m.ys[low] - m.ys[from] < 0.6 * h) return false
+        var left = m.xs[from]
+        for (k in from..low) {
+            if (m.xs[k] > left + 0.28 * h) return false
+            left = min(left, m.xs[k])
+        }
+        // The hook: the last of the ink goes sideways more than down.
+        val turn = (from..end).last { m.ys[it] <= m.ys[low] - 0.2 * h || it == from }
+        val across = m.xs[turn] - m.xs[end]
+        return across > 0.12 * h && across > m.ys[end] - m.ys[turn]
     }
 
     /** The height to give small letters: this word's own, met halfway by the words before it. */

@@ -31,6 +31,9 @@ class WordAssist {
 
     private var word: Word? = null
     private var guide = LineGuide(null, null)
+
+    /** The heights of the last letters written. Kept over lines and resets: a hand's size stays its size. */
+    private val heights = ArrayDeque<Double>()
     private var lastUpMs = 0L
     private var lines: List<Double> = emptyList()
 
@@ -42,6 +45,7 @@ class WordAssist {
 
     /** Forget the word and the line, leaving their ink as it is. */
     fun reset() {
+        word?.let { remember(it) }
         word = null
         guide = LineGuide(null, null)
     }
@@ -78,7 +82,7 @@ class WordAssist {
             return done
         }
         // The new mark counts too: the word so far may be only the bar of a T, which has no height.
-        val xh = WordAligner.xHeight(now.strokes.map { boxOf(it) } + box, guide.xHeight) ?: box.h
+        val xh = sizeOf(now.strokes + stroke) ?: box.h
         if (xh <= 0.0) {
             join(now, stroke, box)
             return null
@@ -95,7 +99,7 @@ class WordAssist {
         val gap = max(box.left - wordBox.right, wordBox.left - box.right)
         // A quick hand has barely left the word; a long pause makes a narrow gap enough.
         // The first word may start with nothing but tall letters, which would make any space look small.
-        val unit = if (guide.xHeight != null) xh else min(xh, 0.65 * (now.strokes.map { boxOf(it) } + box).maxOf { it.h })
+        val unit = if (heights.isNotEmpty()) xh else min(xh, 0.65 * (now.strokes.map { boxOf(it) } + box).maxOf { it.h })
         val limit = unit * when {
             air < 180 -> 0.85
             air < 450 -> 0.6
@@ -131,7 +135,8 @@ class WordAssist {
 
     private fun settle(w: Word, strength: Double, even: Boolean): Edit? {
         val strokes = w.strokes.toList()
-        val plan = WordAligner.plan(strokes.map { markOf(it) }, guide, strength, lines, even) ?: return null
+        val marks = strokes.map { markOf(it) }
+        val plan = WordAligner.plan(marks, guide.copy(xHeight = sizeOf(strokes)), strength, lines, even) ?: return null
         guide = plan.guide
         val small = 0.02 * (plan.guide.xHeight ?: 1.0)
         val moved = strokes.indices.any { i ->
@@ -154,7 +159,24 @@ class WordAssist {
         return Edit(strokes, before)
     }
 
+    /** The height of a small letter in the writing that [strokes] go on from. */
+    private fun sizeOf(strokes: List<Stroke>): Double? = WordAligner.xHeight(heights + WordAligner.heights(strokes.map { markOf(it) }))
+
+    /** The word is over: remember how big its letters were. */
+    private fun remember(w: Word) {
+        val hs = WordAligner.heights(w.strokes.map { markOf(it) })
+        if (hs.isEmpty()) return
+        // Suddenly far bigger or smaller, by the hand or by the zoom, it is a new size to learn.
+        if (heights.isNotEmpty()) {
+            val r = WordAligner.median(hs) / WordAligner.median(heights)
+            if (r > 2.2 || r < 0.45) heights.clear()
+        }
+        heights += hs
+        while (heights.size > KEPT_HEIGHTS) heights.removeFirst()
+    }
+
     private fun start(surface: Any, stroke: Stroke, box: Rect) {
+        word?.let { remember(it) }
         word = Word(surface).also { join(it, stroke, box) }
     }
 
@@ -173,5 +195,8 @@ class WordAssist {
     companion object {
         /** The tallest mark taken for a letter, in dp. */
         const val MAX_LETTER_DP = 110.0
+
+        /** Enough letters to know a hand by, few enough to follow it when it changes. */
+        private const val KEPT_HEIGHTS = 40
     }
 }

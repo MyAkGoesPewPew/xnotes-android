@@ -130,7 +130,7 @@ data class ToolConfig(
 ) {
     companion object {
         const val DEFAULT_MARKUP_INTENSITY = 0.9
-        const val DEFAULT_TIDY_STRENGTH = 0.8
+        const val DEFAULT_TIDY_STRENGTH = 1.0
         const val DEFAULT_TIDY_WAIT_MS = 300.0
         const val TIDY_WAIT_MIN_MS = 100.0
         const val TIDY_WAIT_MAX_MS = 2000.0

@@ -255,4 +255,113 @@ class WordAssistTest {
         assertEquals(listOf(20.0, 40.0), Ruling.lines(out, 200.0, 2.0))
         assertEquals(listOf(-40.0, 0.0, 40.0), Ruling.endless(40.0, -30.0, 30.0))
     }
+
+    /** A y or g: a body on the line and a tail that ends to the left, [drop] under it. */
+    private fun tailed(x: Double, foot: Double, body: Double = 40.0, drop: Double = 24.0): Stroke =
+        Stroke(Tool.PEN, ToolDefaults.configFor(Tool.PEN), List(21) {
+            val t = it / 20.0
+            if (t < 0.4) Sample(x + 28 * t / 0.4, foot - body + body * sin(t / 0.4 * PI), 0.5)
+            else Sample(x + 28 - 24 * ((t - 0.4) / 0.6), foot - body + (body + drop) * ((t - 0.4) / 0.6), 0.5)
+        })
+
+    private fun WordAssist.learn() {
+        // A capital and a tall letter first, as most lines start.
+        listOf(oval(0.0, 160.0, h = 84.0), oval(40.0, 160.0, h = 78.0), oval(76.0, 160.0, h = 44.0)).forEach { pen(it) }
+        listOf(oval(160.0, 160.0, h = 38.0), oval(196.0, 160.0, h = 42.0), oval(232.0, 160.0)).forEachIndexed { i, s -> pen(s, if (i == 0) 500 else 120) }
+    }
+
+    @Test fun `tall words first do not hide the tails after them`() {
+        val a = WordAssist()
+        a.learn()
+        val w = listOf(oval(330.0, 163.0), oval(366.0, 158.0), tailed(402.0, 160.0))
+        w.forEachIndexed { i, s -> a.pen(s, if (i == 0) 500 else 350); a.level(1.0) }
+        a.tidy(1.0)
+        assertEquals(184.0, foot(w[2]), 3.0)
+        assertEquals(160.0, foot(w[0]), 0.5)
+    }
+
+    @Test fun `a tail at the end does not tilt a level word`() {
+        val a = WordAssist()
+        a.learn()
+        val w = listOf(line(330.0, 100.0, 326.0, 160.0), oval(340.0, 160.0), oval(375.0, 160.0, h = 36.0), tailed(410.0, 160.0, drop = 32.0))
+        w.forEachIndexed { i, s -> a.pen(s, if (i == 0) 500 else 350); a.level(1.0) }
+        val before = w.map { s -> ys(s) }
+        a.tidy(1.0)
+        // The letters keep their feet, and none leans: the highest point of an oval stays over its middle.
+        assertEquals(160.0, foot(w[1]), 1.0)
+        assertEquals(160.0, foot(w[2]), 1.0)
+        assertEquals(foot(w[3]), before[3].max(), 2.0)
+        val o = w[1]
+        val top = (0 until o.sampleCount).minBy { o.yAt(it) }
+        assertEquals((xs(o).min() + xs(o).max()) / 2, o.xAt(top), 1.0)
+    }
+
+    @Test fun `the size of the writing is that of its small letters`() {
+        assertEquals(40.0, WordAligner.xHeight(listOf(80.0, 76.0, 40.0, 38.0, 41.0, 78.0, 6.0))!!, 2.0)
+        assertEquals(40.0, WordAligner.xHeight(listOf(41.0, 39.0, 40.0))!!, 1.0)
+        assertNull(WordAligner.xHeight(emptyList()))
+    }
+
+    private fun path(vararg p: Pair<Double, Double>): Stroke {
+        val pts = p.toList().zipWithNext().flatMap { (a, b) -> List(6) { a.first + (b.first - a.first) * it / 6 to a.second + (b.second - a.second) * it / 6 } } + p.last()
+        return Stroke(Tool.PEN, ToolDefaults.configFor(Tool.PEN), pts.map { Sample(it.first, it.second, 0.5) })
+    }
+
+    /** From a recording: a j no taller than the letters round it, and an s that slipped as low. */
+    @Test fun `a short hooked tail hangs and a low s does not`() {
+        val a = WordAssist()
+        a.learn()
+        fun j(x: Double) = path(x + 18 to 128.0, x + 20 to 160.0, x + 14 to 171.0, x to 172.0)
+        fun s(x: Double) = path(x + 20 to 132.0, x + 2 to 136.0, x + 4 to 148.0, x + 20 to 156.0, x + 20 to 168.0, x to 172.0)
+        val w = listOf(j(330.0), oval(360.0, 160.0), oval(396.0, 162.0), s(432.0))
+        w.forEachIndexed { i, st -> a.pen(st, if (i == 0) 500 else 350); a.level(1.0) }
+        a.tidy(1.0)
+        assertEquals(172.0, foot(w[0]), 1.0)
+        assertEquals(160.0, foot(w[3]), 1.0)
+    }
+
+    /** From the same recording: tails at both ends once outvoted the letters between them. */
+    @Test fun `tails do not drag a word off its line`() {
+        val a = WordAssist()
+        a.learn()
+        val w = listOf(tailed(330.0, 160.0, drop = 13.0), oval(366.0, 160.0), oval(402.0, 162.0), tailed(438.0, 160.0, drop = 17.0), tailed(474.0, 160.0, drop = 15.0))
+        w.forEachIndexed { i, st -> a.pen(st, if (i == 0) 500 else 120) }
+        a.tidy(1.0)
+        assertEquals(160.0, foot(w[1]), 0.5)
+        assertEquals(160.0, foot(w[2]), 0.5)
+        for (i in listOf(0, 3, 4)) assertTrue("tail $i at ${foot(w[i])}", foot(w[i]) > 170.0)
+    }
+
+    @Test fun `a tall letter that slipped a little is no tail`() {
+        val a = WordAssist()
+        a.learn()
+        val w = listOf(oval(330.0, 170.0, h = 80.0), oval(366.0, 163.0), oval(402.0, 158.0))
+        w.forEachIndexed { i, st -> a.pen(st, if (i == 0) 500 else 350); a.level(1.0) }
+        a.tidy(1.0)
+        w.forEach { assertEquals(160.0, foot(it), 0.5) }
+    }
+
+    @Test fun `a letter on the line stays there when the rest of the word is off it`() {
+        val a = WordAssist()
+        a.learn()
+        val o = oval(330.0, 148.0)
+        a.pen(o, air = 500)
+        a.level(1.0)
+        assertEquals(160.0, foot(o), 0.5)
+        // A joined "ut", written high, with the t's stem reaching under.
+        a.pen(path(364.0 to 110.0, 368.0 to 146.0, 390.0 to 145.0, 394.0 to 112.0, 398.0 to 146.0, 420.0 to 145.0, 424.0 to 108.0, 426.0 to 172.0), air = 350)
+        a.level(1.0)
+        a.tidy(1.0)
+        assertEquals(160.0, foot(o), 1.0)
+    }
+
+    /** The y of a recorded "tidy": its right arm bows out on the way down to the hook. */
+    @Test fun `a y with a bowed arm hangs`() {
+        val a = WordAssist()
+        a.learn()
+        val y = path(400.0 to 125.0, 401.0 to 147.0, 419.0 to 140.0, 428.0 to 155.0, 425.0 to 165.0, 418.0 to 171.0, 400.0 to 172.0)
+        listOf(oval(330.0, 160.0, h = 76.0), oval(365.0, 160.0), y).forEachIndexed { i, st -> a.pen(st, if (i == 0) 500 else 350); a.level(1.0) }
+        a.tidy(1.0)
+        assertEquals(172.0, foot(y), 1.0)
+    }
 }
