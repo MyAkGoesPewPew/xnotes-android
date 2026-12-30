@@ -69,7 +69,7 @@ object ResizeMath {
     )
 
     fun hitHandle(handles: List<ResizeHandle>, content: Pt, tolerance: Double): HandleId? =
-        handles.firstOrNull { it.content.distanceTo(content) <= tolerance }?.id
+        handles.filter { it.content.distanceTo(content) <= tolerance }.minByOrNull { it.content.distanceTo(content) }?.id
 
     /** The eight generic box handles (four corners + four edge midpoints) for [box], in box's
      *  own coordinate space. Used by the unified resize handles for any multi/mixed selection. */

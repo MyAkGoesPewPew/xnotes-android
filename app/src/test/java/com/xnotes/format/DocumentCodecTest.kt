@@ -1355,7 +1355,7 @@ class DocumentCodecTest {
     @Test fun aPlainBoxWritesNothingNew() {
         val box = TextItem(Pt(0.0, 0.0), width = 200.0, text = "plain", rgba = Rgba(1, 2, 3, 255), measurer = FakeTextMeasurer())
         val manifest = manifestOf(bundleOf(boxDoc(box)))
-        for (key in listOf("flow", "auto_color", "auto_width", "box_fill", "box_border", "box_border_width", "box_corner")) {
+        for (key in listOf("flow", "auto_color", "auto_width", "box_height", "box_fill", "box_border", "box_border_width", "box_corner")) {
             assertFalse(key, manifest.contains("\"$key\""))
         }
     }
@@ -1369,6 +1369,14 @@ class DocumentCodecTest {
         assertTrue(back.autoWidth)
         assertEquals(null, back.color)
         assertEquals(FontFace.SANS, back.face)
+        assertEquals(box.bounds(), back.bounds())
+    }
+
+    @Test fun aBoxDrawnTallerThanItsTextComesBackAsTall() {
+        val box = TextItem(Pt(10.0, 10.0), text = "card", measurer = FakeTextMeasurer())
+        box.stretchTo(240.0)
+        val back = roundTrip(boxDoc(box)).pages[0].items[0] as TextItem
+        assertEquals(240.0, back.minHeight, 1e-9)
         assertEquals(box.bounds(), back.bounds())
     }
 

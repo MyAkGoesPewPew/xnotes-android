@@ -52,6 +52,18 @@ data class BoxDefaults(
     val box: BoxStyle = BoxStyle.NONE,
 )
 
+/** Why a text box is being kept on its paper, which decides what gives way. */
+enum class BoxFit {
+    /** Its text grew: it keeps its place where it can, and its lines wrap at the paper's edge. */
+    TYPED,
+
+    /** It was put somewhere: it slides back onto the paper, and only narrows when wider than that. */
+    MOVED,
+
+    /** Its edges were dragged: an edge past the paper stops there. */
+    SIZED,
+}
+
 /** What a text box last set: its lines, the size they take, and a copy of the text no edit can reach. */
 class BoxContent(
     val frame: FlowFrame,
@@ -119,6 +131,17 @@ class TextItem(
     var autoWidth: Boolean
         get() = hugs
         set(value) = wrap(wrapWidth, value)
+
+    private var floor = 0.0
+
+    /** The least height the text's area takes, for a box drawn or dragged taller than its text; 0 for none. */
+    var minHeight: Double
+        get() = floor
+        set(value) {
+            if (value == floor) return
+            floor = value
+            reflow()
+        }
 
     var box: BoxStyle = BoxStyle.NONE
 
@@ -204,7 +227,92 @@ class TextItem(
         }
         val frame = layout.layout(flow, listOf(PageBox(w, TALL)), LAYOUT_DPI)
         val h = frame.lastLineEnd()?.second ?: layout.defaultSlotHeight(flow)
-        return BoxContent(frame, w, h, flow.deepCopy(), flow.plainText())
+        return BoxContent(frame, w, maxOf(h, floor), flow.deepCopy(), flow.plainText())
+    }
+
+    /**
+     * Keep the box on [paper], as [why] asks. A box taller than the paper stands at its top and
+     * runs off the bottom, since its words have to go somewhere. Returns whether anything changed.
+     */
+    fun fitWithin(paper: Rect, why: BoxFit): Boolean {
+        val left = paper.left + PAD_X
+        val right = paper.right - PAD_X
+        val room = right - left
+        if (room < MIN_TEXT_WIDTH) return false
+        val was = geometry()
+        fitAcross(left, right, room, why)
+        val top = paper.top + PAD_Y
+        val bottom = paper.bottom - PAD_Y
+        if (pos.y + content.h > bottom + FIT_EPS) {
+            // Height that was only asked for gives way before the box moves, unless moving is the point.
+            val spare = if (why == BoxFit.MOVED) bottom - top else bottom - pos.y
+            if (floor > spare) minHeight = spare.coerceAtLeast(0.0)
+            pos = Pt(pos.x, minOf(pos.y, bottom - content.h))
+        }
+        if (pos.y < top) pos = Pt(pos.x, top)
+        return geometry() != was
+    }
+
+    private fun fitAcross(left: Double, right: Double, room: Double, why: BoxFit) {
+        val x = pos.x
+        val w = content.w
+        if (x >= left - FIT_EPS && x + w <= right + FIT_EPS) return
+        when {
+            why == BoxFit.TYPED && hugs -> fitTyped(left, right, room)
+            why == BoxFit.SIZED && !hugs -> {
+                val from = x.coerceIn(left, right - MIN_TEXT_WIDTH)
+                wrap((x + w).coerceIn(from + MIN_TEXT_WIDTH, right) - from, false)
+                pos = Pt(from, pos.y)
+            }
+            w > room -> {
+                wrap(room, false)
+                pos = Pt(left, pos.y)
+            }
+            else -> pos = Pt(x.coerceIn(left, right - w), pos.y)
+        }
+    }
+
+    /**
+     * A box hugging its text reached the edge. Its lines wrap there from now on, still growing from
+     * the side they are aligned to. One begun too near the edge for that first backs away from it,
+     * until it has [LEAST_SHARE] of the paper to wrap in.
+     */
+    private fun fitTyped(left: Double, right: Double, room: Double) {
+        // A little further in than the edge, where there is paper for it.
+        val gap = minOf(WRAP_GAP, room / 10.0)
+        val l = if (pos.x < left + gap) minOf(maxOf(pos.x, left), left + gap) else left + gap
+        val r = right - gap
+        val least = (r - l) * LEAST_SHARE
+        val w = content.w
+        when (flow.paragraphs.firstOrNull()?.align) {
+            ParaAlign.CENTER -> {
+                val mid = pos.x + w / 2.0
+                val wide = (2.0 * minOf(mid - l, r - mid)).coerceIn(least, r - l)
+                wrap(wide, false)
+                pos = Pt((mid - wide / 2.0).coerceIn(l, r - wide), pos.y)
+            }
+            ParaAlign.RIGHT -> {
+                val end = minOf(pos.x + w, r)
+                val wide = (end - l).coerceIn(least, r - l)
+                wrap(wide, false)
+                pos = Pt((end - wide).coerceIn(l, r - wide), pos.y)
+            }
+            else -> {
+                val x = maxOf(pos.x, l)
+                when {
+                    x + w <= right -> pos = Pt(x, pos.y)
+                    r - x >= least -> {
+                        wrap(r - x, false)
+                        pos = Pt(x, pos.y)
+                    }
+                    w <= least -> pos = Pt(right - w, pos.y)
+                    else -> {
+                        wrap(least, false)
+                        pos = Pt(r - least, pos.y)
+                    }
+                }
+            }
+        }
     }
 
     /** Where the text itself sits, inside the inset. */
@@ -257,16 +365,20 @@ class TextItem(
     override fun intersectsCircle(cx: Double, cy: Double, radius: Double): Boolean =
         bounds().distanceTo(Pt(cx, cy)) <= radius
 
-    override fun geometry(): GeoHandle = TextHandle(pos, content.w, autoWidth)
+    override fun geometry(): GeoHandle = TextHandle(pos, content.w, autoWidth, floor)
 
     override fun setGeometry(handle: GeoHandle) {
         if (handle !is TextHandle) return
         pos = handle.pos
-        wrap(if (handle.autoWidth) wrapWidth else handle.width, handle.autoWidth)
+        if (!handle.autoWidth) wrapWidth = handle.width
+        hugs = handle.autoWidth
+        floor = handle.minHeight
+        // Always set afresh: undo may have changed the text since the box last was.
+        reflow()
     }
 
     override fun snapshotGeometry(): GeometrySnapshot =
-        TextSnapshot(pos, width, autoWidth, flow.defaultSizePt, flow.paragraphs.flatMap { p -> p.runs.map { it.style.sizePt } })
+        TextSnapshot(pos, width, autoWidth, floor, flow.defaultSizePt, flow.paragraphs.flatMap { p -> p.runs.map { it.style.sizePt } })
 
     override fun restoreGeometry(snap: GeometrySnapshot) {
         if (snap !is TextSnapshot) return
@@ -284,14 +396,15 @@ class TextItem(
         }
         wrapWidth = snap.width
         hugs = snap.autoWidth
+        floor = snap.minHeight
         reflow()
     }
 
     /**
      * Text never rotates. A uniform (corner) scale grows every text size with the box; a scale
-     * along x alone sets the wrap width, which ends the box hugging its text. Height always
-     * follows the text, and the inset does not scale, so the box is not quite the size the scale
-     * asks for: the corner or edge the scale holds still is what stays where it is.
+     * along x alone sets the wrap width, which ends the box hugging its text, and one along y the
+     * height it keeps, which its text can always outgrow. The inset does not scale, so the box is
+     * not quite the size the scale asks for: the corner or edge it holds still stays where it is.
      */
     override fun applyTransform(t: Affine) {
         val b = bounds()
@@ -309,13 +422,21 @@ class TextItem(
             if (t.a != 1.0) {
                 scaleText(t.a)
                 if (!hugs) wrapWidth = (b.w * t.a - 2 * PAD_X).coerceAtLeast(MIN_TEXT_WIDTH)
+                if (floor > 0.0) floor = (b.h * t.a - 2 * PAD_Y).coerceAtLeast(0.0)
                 reflow()
             }
-        } else if (t.a != 1.0) {
-            wrap((b.w * t.a - 2 * PAD_X).coerceAtLeast(MIN_TEXT_WIDTH), false)
+        } else {
+            if (t.a != 1.0) wrap((b.w * t.a - 2 * PAD_X).coerceAtLeast(MIN_TEXT_WIDTH), false)
+            if (t.d != 1.0) stretchTo(b.h * t.d - 2 * PAD_Y)
         }
         val now = content
         pos = Pt(held.x - u * (now.w + 2 * PAD_X) + PAD_X, held.y - v * (now.h + 2 * PAD_Y) + PAD_Y)
+    }
+
+    /** Keep the text's area [h] tall, or as tall as its text when that is more, asking for nothing then. */
+    fun stretchTo(h: Double) {
+        minHeight = 0.0
+        if (h > content.h) minHeight = h
     }
 
     /** Multiply every text size in the box by [s]; the caller sets the text afresh. */
@@ -333,7 +454,10 @@ class TextItem(
     }
 
     /** An independent copy: its own flow, the same place, look and frame. */
-    fun copy(): TextItem = TextItem(pos, width, autoWidth, flow.deepCopy(), measurer).also { it.box = box }
+    fun copy(): TextItem = TextItem(pos, width, autoWidth, flow.deepCopy(), measurer).also {
+        it.box = box
+        it.minHeight = floor
+    }
 
     companion object {
         const val KIND = "text"
@@ -351,6 +475,14 @@ class TextItem(
 
         /** Room past the measured text of a hugging box, so rounding never wraps its last word. */
         private const val HUG_SLACK = 1.0
+
+        /** How far short of the paper's edge typed lines wrap, past the box's own inset. */
+        private const val WRAP_GAP = 24.0
+
+        /** The least share of the paper's width a box is given to wrap in, however near the edge it began. */
+        private const val LEAST_SHARE = 0.5
+
+        private const val FIT_EPS = 1e-6
 
         /** A page no box runs off the end of. */
         private const val TALL = 1.0e7
@@ -412,6 +544,7 @@ private data class TextSnapshot(
     val pos: Pt,
     val width: Double,
     val autoWidth: Boolean,
+    val minHeight: Double,
     val baseSize: Double,
     val runSizes: List<Double?>,
 ) : GeometrySnapshot

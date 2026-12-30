@@ -37,12 +37,14 @@ interface FlowSurface {
 
 /**
  * One text box as a surface: its flow, laid out as a single page whose origin is the box's text.
- * [onChanged] follows every edit, once the box has set its text again.
+ * [onChanged] follows every edit, once the box has set its text again, and [fit] then keeps the
+ * box on its page, handing back what it did as an undo step.
  */
 class BoxSurface(
     private val state: CanvasState,
     val item: TextItem,
     val pageIndex: Int,
+    private val fit: () -> Command?,
     private val onChanged: () -> Unit,
 ) : FlowSurface {
     /** Every edit recorded through here, so the session that made them can be told from the rest. */
@@ -66,6 +68,8 @@ class BoxSurface(
         item.retype()
         onChanged()
     }
+
+    override fun grow(): List<Command> = listOfNotNull(fit())
 
     override fun record(cmd: Command): Command = BoxEdit(item, cmd).also { recorded += it }
 }

@@ -65,6 +65,7 @@ import com.xnotes.core.model.TapePattern
 import com.xnotes.core.tape.TapeGeometry
 import com.xnotes.core.model.BoxDefaults
 import com.xnotes.core.model.BoxStyle
+import com.xnotes.core.model.BoxFit
 import com.xnotes.core.model.TextItem
 import com.xnotes.core.model.TextMarkup
 import com.xnotes.core.model.TextStyle
@@ -2135,12 +2136,23 @@ class InteractionController(
         if (endpoint != null) return endpointHandles(endpoint)
         val all = selectionChromeBox()?.let { ResizeMath.obbHandles(it) } ?: return emptyList()
         // A pill scales by its corners and lengthens by its sides; nothing stretches it upright.
-        // Nor does a text box have a height to drag: its text decides that.
-        if (selection.all { it.item is AudioItem } || selection.all { it.item is TextItem }) {
-            return all.filter { it.id != HandleId.T && it.id != HandleId.B }
-        }
+        if (selection.all { it.item is AudioItem }) return all.filter { it.id != HandleId.T && it.id != HandleId.B }
+        // A text box grows downward, so only its bottom sets its height.
+        if (selection.all { it.item is TextItem }) return all.filter { it.id != HandleId.T }
         val square = (selection.singleOrNull()?.item as? ShapeItem)?.shape?.keepsAspect == true
         return if (square || loneTapeBox() != null) all.filter { it.id in CORNER_HANDLES } else all
+    }
+
+    /**
+     * How near a handle a press at [content] takes it. A lone text box's are sized for a fingertip,
+     * but inside the box they give way to its middle, which moves it.
+     */
+    private fun handleReach(content: Pt): Double {
+        val least = HANDLE_HIT / state.zoom
+        if (loneTextBox() == null) return least
+        val wide = max(HANDLE_HIT, BOX_HANDLE_HIT_DP * state.devicePxPerDp) / state.zoom
+        val box = selectionChromeBox() ?: return wide
+        return if (box.contains(content)) wide.coerceAtMost(max(least, min(box.halfW, box.halfH) / 2.0)) else wide
     }
 
     /** The lone selected text box, which shows a hairline frame and round handles. */
@@ -2221,7 +2233,7 @@ class InteractionController(
         loneConnector()?.let { return grabsConnector(it, content) }
         val tol = HANDLE_HIT / state.zoom
         selectionRotatePoint()?.let { if (it.distanceTo(content) <= tol) return true }
-        if (ResizeMath.hitHandle(selectionResizeHandles(), content, tol) != null) return true
+        if (ResizeMath.hitHandle(selectionResizeHandles(), content, handleReach(content)) != null) return true
         // A dot can sit outside the box: a knob out on a callout's tail, a thin line's middle.
         pointShape()?.let { sel ->
             if (state.pageRects.getOrNull(sel.pageIndex) != null) {
@@ -2243,7 +2255,7 @@ class InteractionController(
         if (state.pageRects.getOrNull(lone.pageIndex) == null) return false
         val tol = HANDLE_HIT / state.zoom
         selectionRotatePoint()?.let { if (it.distanceTo(content) <= tol) return true }
-        if (ResizeMath.hitHandle(selectionResizeHandles(), content, tol) != null) return true
+        if (ResizeMath.hitHandle(selectionResizeHandles(), content, handleReach(content)) != null) return true
         val local = state.toPageSpace(lone.pageIndex, content)
         val shape = lone.item as ShapeItem
         return shape.dotNear(local, dotReach()) || shape.touches(local, OUTLINE_GRAB / state.zoom)
@@ -2274,7 +2286,7 @@ class InteractionController(
             beginResize(endpoint, id)
             return true
         }
-        val id = ResizeMath.hitHandle(selectionResizeHandles(), content, tol) ?: return false
+        val id = ResizeMath.hitHandle(selectionResizeHandles(), content, handleReach(content)) ?: return false
         beginTransform(id, content)
         return true
     }
@@ -2541,7 +2553,7 @@ class InteractionController(
             val looseCmd = if (loose != null && looseWas != null) TransformItems(listOf(loose), listOf(looseWas), listOf(loose.snapshotGeometry())) else null
             val joined = followCommand()
             val transfer = reassignSelectionPages()
-            val cmds = listOfNotNull(move, looseCmd, joined, transfer)
+            val cmds = listOfNotNull(move, looseCmd, joined, transfer) + fitSelectedBox(BoxFit.MOVED)
             history.push(cmds.singleOrNull() ?: CompositeCommand(cmds))
             state.document.dirty = true
             // Moved items stay lifted (drawn live in the overlay), so the ink cache — which
@@ -2857,7 +2869,7 @@ class InteractionController(
                 val tx: Command = TransformItems(items, txSnaps, items.map { it.snapshotGeometry() })
                 val joined = followCommand()
                 val transfer = reassignSelectionPages()
-                val cmds = listOfNotNull(tx, joined, transfer)
+                val cmds = listOfNotNull(tx, joined, transfer) + fitSelectedBox(BoxFit.SIZED)
                 history.push(cmds.singleOrNull() ?: CompositeCommand(cmds))
                 state.document.dirty = true
                 // Members stay lifted (overlay-drawn); the ink cache they were lifted out of needs
@@ -3275,7 +3287,8 @@ class InteractionController(
 
     /**
      * Finish a tap-or-drag. A tap starts a box that hugs its text, its first line where the tap
-     * landed. A drag across draws the box itself: its text wraps at that width from then on.
+     * landed, until that reaches the page's edge and wraps. A drag across draws the box itself: its
+     * text wraps at that width from then on, and it stays at least as tall as drawn.
      */
     private fun endTextDrag(content: Pt) {
         val pi = textDragPageIndex
@@ -3284,10 +3297,17 @@ class InteractionController(
         if (state.pageRects.getOrNull(pi) == null) return
         val d = boxDefaults
         val startLocal = state.toPageSpace(pi, textDragStart)
-        val rect = Rect.fromPoints(startLocal, state.toPageSpace(pi, content))
-        val item = if (rect.w * state.zoom >= TEXT_DRAG_SLOP) {
+        val drawn = Rect.fromPoints(startLocal, state.toPageSpace(pi, content))
+        val paper = paperOf(pi) ?: return
+        val rect = Rect.fromPoints(
+            Pt(drawn.left.coerceIn(paper.left, paper.right), drawn.top.coerceIn(paper.top, paper.bottom)),
+            Pt(drawn.right.coerceIn(paper.left, paper.right), drawn.bottom.coerceIn(paper.top, paper.bottom)),
+        )
+        // A fingertip rolls further than a pen in a plain tap.
+        val item = if (rect.w * state.zoom >= max(TEXT_DRAG_SLOP, TEXT_DRAG_SLOP_DP * state.devicePxPerDp)) {
             val w = (rect.w - 2 * TextItem.PAD_X).coerceAtLeast(MIN_BOX_TEXT_WIDTH)
             TextItem(Pt(rect.left + TextItem.PAD_X, rect.top + TextItem.PAD_Y), w, "", d.color, d.sizePt, d.face, textMeasurer)
+                .also { it.stretchTo(rect.h - 2 * TextItem.PAD_Y) }
         } else {
             val line = textMeasurer.lineHeight(com.xnotes.core.pal.FontSpec(d.sizePt, d.face))
             TextItem(Pt(startLocal.x, startLocal.y - line / 2.0), text = "", rgba = d.color, pointSize = d.sizePt, face = d.face, measurer = textMeasurer, autoWidth = true)
@@ -3316,16 +3336,40 @@ class InteractionController(
             editingAdd = AddItem(page, item).also { history.push(it) }
             state.document.dirty = true
         }
-        val surface = BoxSurface(state, item, pi) { onBoxEdited() }
+        // One left running off its page, as boxes once could, is brought back onto it.
+        val fit = if (!isNew && item.autoWidth) fitBox(item, pi, BoxFit.TYPED) else null
+        fit?.let { history.push(it) }
+        val surface = BoxSurface(state, item, pi, fit = { fitBox(item, pi, BoxFit.TYPED) }) { onBoxEdited() }
         editingSurface = surface
         item.revealedMath = boxReveal
         // Typing shows no selection: the box is lifted as the one being typed in instead.
         clearSelection()
         if (!isNew && !wasSelected) repairTextRegion(page, item)
+        if (fit != null) editingWas?.let { repairRegion(page, it.outset(REPAIR_PAD)) }
         ft.retarget(surface)
         if (at != null) ft.tapAt(at) else ft.startSession(FlowRange.caret(item.flow.endPos()))
         onBoxTyping(true)
         requestRender()
+    }
+
+    /** The paper of page [pi] in its own space, margins and all, or null when it is not laid out. */
+    private fun paperOf(pi: Int): Rect? = state.pageRects.getOrNull(pi)?.let { state.toPageSpaceRect(pi, it) }
+
+    /** Keep [item] on page [pi], as the undo step for whatever that took; null when it already fits. */
+    private fun fitBox(item: TextItem, pi: Int, why: BoxFit): Command? {
+        val paper = paperOf(pi) ?: return null
+        val was = item.geometry()
+        return if (item.fitWithin(paper, why)) ResizeItem(item, was, item.geometry()) else null
+    }
+
+    /** [fitBox] for the lone selected box a gesture just let go of, with any connectors glued to it. */
+    private fun fitSelectedBox(why: BoxFit): List<Command> {
+        val sel = selection.singleOrNull() ?: return emptyList()
+        val item = sel.item as? TextItem ?: return emptyList()
+        val page = state.document.pages.getOrNull(sel.pageIndex) ?: return emptyList()
+        val fit = fitBox(item, sel.pageIndex, why) ?: return emptyList()
+        selObb = selectionBox()
+        return listOfNotNull(fit, followBox(page, item))
     }
 
     /** An edit landed in the box being typed in, which has set its text again. */
@@ -3423,13 +3467,18 @@ class InteractionController(
     /** A box that grew or shrank as it was typed in takes the connectors glued to it along. */
     private fun followTyped(page: Page, item: TextItem, was: Rect?) {
         if (was == null || was == item.paintBounds()) return
+        followBox(page, item)?.let { history.push(it) }
+    }
+
+    /** Set the connectors glued to [item] where it now is, as one undo step; null when none are. */
+    private fun followBox(page: Page, item: TextItem): Command? {
         val present = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<CanvasItem, Boolean>()).apply { addAll(page.items) }
         val follow = GlueFollow.of(listOf(item), page.items, { it in present }, rigid = false, pin = false)
-        if (follow.isEmpty) return
+        if (follow.isEmpty) return null
         val before = follow.items.map { it.paintBounds() }
         follow.follow(Affine.IDENTITY)
-        history.push(TransformItems(follow.items, follow.startSnapshots, follow.items.map { it.snapshotGeometry() }))
         for ((i, c) in follow.items.withIndex()) repairRegion(page, before[i].union(c.paintBounds()))
+        return TransformItems(follow.items, follow.startSnapshots, follow.items.map { it.snapshotGeometry() })
     }
 
     /** Typing was cut short by undo taking the box itself away: let go of it without a trace. */
@@ -3530,7 +3579,9 @@ class InteractionController(
      */
     fun recordBoxChange(item: TextItem, pageIndex: Int, was: Rect, edit: Command) {
         val page = state.document.pages.getOrNull(pageIndex) ?: return
-        history.push(edit)
+        // A bigger font can push the box over the page's edge.
+        val fit = fitBox(item, pageIndex, BoxFit.TYPED)
+        history.push(if (fit == null) edit else CompositeCommand(listOf(edit, fit)))
         state.document.dirty = true
         if (selection.any { it.item === item }) {
             selObb = selectionBox()
@@ -5165,7 +5216,7 @@ class InteractionController(
 
             // Resize + rotate handles for the settled selection (single, multi, or mixed).
             if (selection.isNotEmpty() && mode != PointerMode.BAND && mode != PointerMode.LASSO_DRAW) {
-                val side = HANDLE_SIZE / state.zoom
+                val side = (if (loneTextBox() != null) max(HANDLE_SIZE, BOX_HANDLE_DP * state.devicePxPerDp) else HANDLE_SIZE) / state.zoom
                 // Rotate grip: a short stem out from the box's top edge up to a round handle.
                 selectionRotatePoint()?.let { rp ->
                     selectionChromeBox()?.let { obb ->
@@ -5560,6 +5611,10 @@ class InteractionController(
          *  square so a fingertip can grab it without the squares obscuring content. */
         const val HANDLE_HIT = 24.0
 
+        /** A lone text box's handles, in dp: how big they are drawn and how near a finger takes one. */
+        const val BOX_HANDLE_DP = 13.0
+        const val BOX_HANDLE_HIT_DP = 22.0
+
         /** Gap (viewport px) from the selection's top edge up to the rotate grip. */
         const val ROTATE_ARM = 28.0
         const val SHAPE_MIN_DRAG = 3.0
@@ -5575,6 +5630,7 @@ class InteractionController(
 
         /** Min drag (viewport px, either axis) for a text-box gesture to size a box rather than tap-create. */
         const val TEXT_DRAG_SLOP = 14.0
+        const val TEXT_DRAG_SLOP_DP = 8.0
 
         /** Text point-size clamp for the style bar. */
         const val TEXT_MIN_PT = 6.0

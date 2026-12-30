@@ -4,6 +4,7 @@ import com.xnotes.core.FakeRenderer
 import com.xnotes.core.FakeTextMeasurer
 import com.xnotes.core.geometry.Affine
 import com.xnotes.core.geometry.Pt
+import com.xnotes.core.geometry.Rect
 import com.xnotes.core.pal.BoxTextHost
 import com.xnotes.core.pal.TextMeasurer
 import com.xnotes.core.text.CharStyle
@@ -351,5 +352,150 @@ class TextBoxTest {
         t.applyTransform(Affine.translateBy(7.0, -3.0))
         assertEquals(b.translate(7.0, -3.0), t.bounds())
         assertTrue(t.autoWidth)
+    }
+
+    // --- staying on the paper ---
+
+    private val paper = Rect(0.0, 0.0, 800.0, 1000.0)
+    private val essay = List(80) { "word" }.joinToString(" ")
+
+    private fun assertOn(paper: Rect, t: TextItem) {
+        val b = t.bounds()
+        assertTrue("$b", b.left >= paper.left - 1e-6 && b.right <= paper.right + 1e-6)
+        assertTrue("$b", b.top >= paper.top - 1e-6 && b.bottom <= paper.bottom + 1e-6)
+    }
+
+    @Test fun aLongPasteWrapsAtThePageAndStacksDownward() {
+        val t = box("", auto = true)
+        val line = t.bounds().h
+        t.text = essay
+        assertTrue(t.bounds().right > paper.right)
+        assertTrue(t.fitWithin(paper, BoxFit.TYPED))
+        assertOn(paper, t)
+        assertEquals(100.0, t.pos.x, 1e-9) // where it was begun
+        assertTrue(t.bounds().h > line * 2)
+        assertEquals(essay, t.text)
+    }
+
+    @Test fun aBoxLeftRunningOffBothSidesComesBack() {
+        val t = box(essay, auto = true)
+        t.pos = Pt(-60.0, 300.0)
+        assertTrue(t.fitWithin(paper, BoxFit.TYPED))
+        assertOn(paper, t)
+        assertEquals(300.0, t.pos.y, 1e-9)
+    }
+
+    @Test fun shortTextOnThePageIsLeftAlone() {
+        val t = box("hello", auto = true)
+        for (why in BoxFit.entries) assertFalse(t.fitWithin(paper, why))
+        t.pos = Pt(paper.right - TextItem.PAD_X - t.textRect().w, 100.0) // flush with the edge
+        for (why in BoxFit.entries) assertFalse(t.fitWithin(paper, why))
+        assertTrue(t.autoWidth)
+    }
+
+    @Test fun textBegunNearTheEdgeBacksAwayFromItThenWraps() {
+        val t = box("ab", auto = true)
+        t.pos = Pt(740.0, 100.0)
+        t.text = "a few more words"
+        t.retype()
+        t.fitWithin(paper, BoxFit.TYPED)
+        assertOn(paper, t)
+        assertEquals(1, t.content.frame.lines.size)
+        t.text = essay
+        t.fitWithin(paper, BoxFit.TYPED)
+        assertOn(paper, t)
+        assertFalse(t.autoWidth)
+        assertTrue(t.textRect().w > paper.w / 3)
+    }
+
+    @Test fun centredAndRightAlignedTextWrapsOnThePageToo() {
+        for (align in listOf(ParaAlign.CENTER, ParaAlign.RIGHT)) {
+            val t = box("ab", auto = true)
+            t.pos = Pt(600.0, 100.0)
+            FlowEditor(t.flow).insertText(FlowPos(0, 2), essay)
+            FlowEditor(t.flow).setParaStyle(FlowRange.caret(FlowPos.START)) { it.align = align }
+            t.retype()
+            assertTrue(t.fitWithin(paper, BoxFit.TYPED))
+            assertOn(paper, t)
+        }
+    }
+
+    @Test fun wrappingAtThePageUndoesWithTheTypingThatCausedIt() {
+        val t = box("ab", auto = true)
+        val before = t.bounds()
+        val (cmd, _) = FlowEditor(t.flow).insertText(FlowPos(0, 2), essay)
+        t.retype()
+        val was = t.geometry()
+        t.fitWithin(paper, BoxFit.TYPED)
+        val fitted = t.bounds()
+        val fit = com.xnotes.core.history.ResizeItem(t, was, t.geometry())
+        val step = com.xnotes.core.history.BoxEdit(t, com.xnotes.core.history.CompositeCommand(listOf(cmd!!, fit)))
+        repeat(2) {
+            step.undo()
+            assertEquals("ab", t.text)
+            assertTrue(t.autoWidth)
+            assertEquals(before, t.bounds())
+            step.redo()
+            assertEquals(fitted, t.bounds())
+        }
+    }
+
+    @Test fun aBoxDroppedOverTheEdgeSlidesBackWhole() {
+        val t = box("one two", width = 200.0)
+        val h = t.bounds().h
+        for (at in listOf(Pt(-90.0, 50.0), Pt(760.0, 50.0), Pt(300.0, -40.0), Pt(300.0, 995.0))) {
+            t.pos = at
+            assertTrue(t.fitWithin(paper, BoxFit.MOVED))
+            assertOn(paper, t)
+            assertEquals(200.0, t.textRect().w, 1e-9)
+            assertEquals(h, t.bounds().h, 1e-9)
+        }
+    }
+
+    @Test fun anEdgeDraggedPastThePaperStopsThere() {
+        val t = box("one two", width = 900.0)
+        t.fitWithin(paper, BoxFit.SIZED)
+        assertEquals(100.0, t.pos.x, 1e-9)
+        assertEquals(paper.right, t.bounds().right, 1e-9)
+        t.stretchTo(2000.0)
+        t.fitWithin(paper, BoxFit.SIZED)
+        assertEquals(100.0, t.pos.y, 1e-9)
+        assertEquals(paper.bottom, t.bounds().bottom, 1e-9)
+    }
+
+    @Test fun moreTextThanThePageHoldsStartsAtItsTop() {
+        val t = box(List(200) { "line" }.joinToString("\n"), width = 300.0)
+        t.fitWithin(paper, BoxFit.TYPED)
+        assertEquals(paper.top, t.bounds().top, 1e-9)
+        assertTrue(t.bounds().bottom > paper.bottom)
+    }
+
+    // --- a height of its own ---
+
+    @Test fun draggingTheBottomMakesTheBoxTaller() {
+        val t = box("hello", auto = true)
+        val b = t.bounds()
+        val before = t.snapshotGeometry()
+        t.applyTransform(Affine.scaleAbout(Pt(b.left, b.top), 1.0, 4.0))
+        assertEquals(b.h * 4.0, t.bounds().h, 1e-9)
+        assertEquals(b.top, t.bounds().top, 1e-9)
+        assertEquals(b.w, t.bounds().w, 1e-9)
+        assertTrue(t.autoWidth)
+        assertEquals(10.0, t.pointSize, 1e-9)
+        assertEquals(t.bounds(), t.copy().bounds())
+        t.restoreGeometry(before)
+        assertEquals(b, t.bounds())
+    }
+
+    @Test fun aBoxIsNeverShorterThanItsText() {
+        val t = box("hello", auto = true)
+        val b = t.bounds()
+        t.applyTransform(Affine.scaleAbout(Pt(b.left, b.top), 1.0, 3.0))
+        t.applyTransform(Affine.scaleAbout(Pt(b.left, b.top), 1.0, 0.1))
+        assertEquals(b.h, t.bounds().h, 1e-9)
+        assertEquals(0.0, t.minHeight, 1e-9)
+        t.stretchTo(60.0)
+        t.text = List(30) { "line" }.joinToString("\n")
+        assertTrue(t.bounds().h > 200.0)
     }
 }

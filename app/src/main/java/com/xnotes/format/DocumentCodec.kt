@@ -521,6 +521,7 @@ class DocumentCodec(
         if (flow.defaultFace != TextItem.DEFAULT_FACE) j.name("font_face").value(flow.defaultFace.id)
         if (flow.defaultColor == null) j.name("auto_color").value(true)
         if (t.autoWidth) j.name("auto_width").value(true)
+        if (t.minHeight > 0.0) j.name("box_height").value(t.minHeight)
         if (isRich(flow)) j.name("flow").value(String(FlowXml.write(flow), Charsets.UTF_8))
         box.fill?.let {
             j.name("box_fill")
@@ -1180,6 +1181,7 @@ class DocumentCodec(
         var fontFace = ""
         var autoColor = false
         var autoWidth = false
+        var boxHeight = 0.0
         var flowXml: String? = null
         var boxFill: Rgba? = null
         var boxBorder: Rgba? = null
@@ -1271,6 +1273,7 @@ class DocumentCodec(
                 "font_face" -> s.fontFace = stringOr(p, "")
                 "auto_color" -> s.autoColor = boolOr(p, false)
                 "auto_width" -> s.autoWidth = boolOr(p, false)
+                "box_height" -> s.boxHeight = doubleOr(p, 0.0)
                 "flow" -> s.flowXml = stringOrNull(p)
                 "box_fill" -> s.boxFill = rgbaOrNull(p)
                 "box_border" -> s.boxBorder = rgbaOrNull(p)
@@ -1811,6 +1814,7 @@ class DocumentCodec(
         } else {
             TextItem(s.pos ?: Pt.ZERO, s.width, s.text, color, s.pointSize, face, textMeasurer, s.autoWidth)
         }
+        if (s.boxHeight > 0.0) item.minHeight = s.boxHeight
         if (s.boxFill != null || s.boxBorder != null || s.boxBorderWidth != 0.0 || s.boxCorner != 0.0) {
             item.box = BoxStyle(
                 s.boxFill, s.boxBorder,

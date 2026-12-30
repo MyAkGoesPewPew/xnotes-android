@@ -99,7 +99,7 @@ android {
             initWith(getByName("release"))
             signingConfig = signingConfigs.getByName("assist")
             applicationIdSuffix = ".assist"
-            versionNameSuffix = "-assist.8"
+            versionNameSuffix = "-assist.9"
             matchingFallbacks += "release"
         }
     }
