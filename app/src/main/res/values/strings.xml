@@ -143,6 +143,7 @@
     <string name="same_as_previous">Same as previous</string>
     <string name="title_margins">Margins</string>
     <string name="title_view">View</string>
+    <string name="title_arrange_toolbar">Arrange toolbar</string>
     <string name="caption_viewing_mode">Viewing mode</string>
     <string name="view_single">Single</string>
     <string name="view_double">Double</string>

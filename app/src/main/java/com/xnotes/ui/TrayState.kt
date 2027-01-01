@@ -42,6 +42,21 @@ class Tray internal constructor(private val store: JsonStore) {
     /** The Preferences sheet is open over the note. */
     var preferencesOpen by mutableStateOf(false)
 
+    /** The page that sheet opens on, or null for the list of them all. */
+    internal var preferencesAt by mutableStateOf<PrefSub?>(null)
+        private set
+
+    /** Open the Preferences sheet straight on [page]. */
+    internal fun openPreferences(page: PrefSub) {
+        preferencesAt = page
+        preferencesOpen = true
+    }
+
+    internal fun closePreferences() {
+        preferencesOpen = false
+        preferencesAt = null
+    }
+
     /** The wall clock as the tray last read it, so its cells move on as it does. */
     var now by mutableLongStateOf(System.currentTimeMillis())
         private set

@@ -209,6 +209,12 @@ private fun ColumnScope.HomePage(editor: Editor, fullscreen: Boolean, onToggleFu
             CardDivider(60.dp)
         }
         NavRow(stringResource(R.string.title_view), viewSubtitle(editor), onClick = { go(NotePage.VIEW) }) { ViewPreview(vs.mode) }
+        CardDivider(60.dp)
+        NavRow(
+            stringResource(R.string.title_arrange_toolbar),
+            toolbarSummary(editor.toolbarLayout),
+            onClick = { close(); editor.tray.openPreferences(PrefSub.NOTE_TOOLBAR) },
+        ) { Icon(XnotesIcons.toolbarPrefs, null, tint = LocalPalette.current.textDim.toComposeColor(), modifier = Modifier.size(22.dp)) }
     }
 }
 

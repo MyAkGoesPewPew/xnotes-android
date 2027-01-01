@@ -112,7 +112,11 @@ internal val PrefCategory.icon: ImageVector
     }
 
 /** A page a category's row opens, one level under the category's own. */
-internal enum class PrefSub { NOTE_TOOLBAR, CANVAS_TOOLBAR, COLOUR_NAMES }
+internal enum class PrefSub(val category: PrefCategory) {
+    NOTE_TOOLBAR(PrefCategory.TOOLBAR),
+    CANVAS_TOOLBAR(PrefCategory.TOOLBAR),
+    COLOUR_NAMES(PrefCategory.HOME),
+}
 
 /** The preferences being edited, and how a page reaches the editor and the rest of the pane. */
 @Stable
@@ -157,7 +161,7 @@ private val PAGE_MAX = 680.dp
  * Edits apply live, each pushed straight to the [Editor] and saved.
  */
 @Composable
-fun PreferencesPane(
+internal fun PreferencesPane(
     editor: Editor,
     compact: Boolean,
     sidebarOpen: Boolean,
@@ -168,10 +172,12 @@ fun PreferencesPane(
     onBackup: (export: Boolean) -> Unit = {},
     onOpenSync: () -> Unit = {},
     onClose: (() -> Unit)? = null,
+    /** The page to open on, or null for the list. */
+    start: PrefSub? = null,
 ) {
     val focusManager = LocalFocusManager.current
-    var category by rememberSaveable { mutableStateOf<PrefCategory?>(null) }
-    var sub by rememberSaveable { mutableStateOf<PrefSub?>(null) }
+    var category by rememberSaveable { mutableStateOf(start?.category) }
+    var sub by rememberSaveable { mutableStateOf(start) }
     var query by rememberSaveable { mutableStateOf("") }
     val s = remember(editor) {
         PrefsState(editor, onImportCodeTheme, onImportFont, onBackup, onOpenSync) { c, p ->

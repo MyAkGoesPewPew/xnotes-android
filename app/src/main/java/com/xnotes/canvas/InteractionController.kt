@@ -640,6 +640,7 @@ class InteractionController(
     init {
         state.isLiftedItem = { item ->
             item === editingText || item === editingLabel || item in followed || frontInk?.holding(item) == true ||
+                wordGlide?.holds(item) == true ||
                 selection.any { it.item === item } || item in insertSpace.lifted
         }
         // A selected fill under the typed text stays under the ink, moving with the drag.
@@ -862,6 +863,7 @@ class InteractionController(
     }
 
     private fun handleDown(e: MotionEvent) {
+        endWordGlide()
         if (hoverActionTool != null) endHoverAction() // a hovering side-button gesture yields to contact
         downStoppedFling = flinging // captured before stopping: a tap that only halts a glide must not dismiss
         stopFling() // a new touch halts any in-progress glide
@@ -1778,9 +1780,14 @@ class InteractionController(
         val page = state.document.pages.firstOrNull { p -> p.items.any { it === edit.strokes[0] } } ?: return
         val after = edit.strokes.map { it.snapshotGeometry() }
         edit.strokes.forEachIndexed { i, s -> s.restoreGeometry(edit.before[i]) }
+        val from = edit.strokes.map { it.bounds() }
         val was = edit.strokes.map { it.paintBounds() }.reduce { a, b -> a.union(b) }
         edit.strokes.forEachIndexed { i, s -> s.restoreGeometry(after[i]) }
-        repairRegion(page, edit.strokes.map { it.paintBounds() }.fold(was) { a, b -> a.union(b) })
+        val region = edit.strokes.map { it.paintBounds() }.fold(was) { a, b -> a.union(b) }
+        endWordGlide()
+        wordGlide = WordGlide(page, edit.strokes, from, edit.strokes.map { it.bounds() }, region, System.nanoTime())
+        repairRegion(page, region)
+        choreographer.postFrameCallback(glideFrame)
         val move = TransformItems(edit.strokes, edit.before, after)
         val joined = onto != null && history.nextUndo === onto
         if (joined) history.takeLastWhile { it === onto }
@@ -1789,6 +1796,59 @@ class InteractionController(
         state.document.dirty = true
         onContentChanged()
         requestRender()
+    }
+
+    /**
+     * Ink the aligner has just moved, sliding there. The model already holds it in its new place, so
+     * this is only how it is drawn: lifted off the page's ink until it arrives. [from] and [to] are
+     * where each stroke was and is.
+     */
+    private class WordGlide(
+        val page: Page, val strokes: List<Stroke>, val from: List<Rect>, val to: List<Rect>, val region: Rect, val startNanos: Long,
+    ) {
+        fun holds(item: CanvasItem) = strokes.any { it === item }
+    }
+
+    private var wordGlide: WordGlide? = null
+    private val glideFrame = Choreographer.FrameCallback { stepWordGlide() }
+
+    private fun stepWordGlide() {
+        val g = wordGlide ?: return
+        if ((System.nanoTime() - g.startNanos) / 1_000_000L >= GLIDE_MS) return endWordGlide()
+        requestRender()
+        choreographer.postFrameCallback(glideFrame)
+    }
+
+    /** The slide is over, or something else needs the page: the ink goes back onto it where it belongs. */
+    private fun endWordGlide() {
+        val g = wordGlide ?: return
+        wordGlide = null
+        choreographer.removeFrameCallback(glideFrame)
+        repairRegion(g.page, g.region)
+        requestRender()
+    }
+
+    private fun drawWordGlide(r: Renderer) {
+        val g = wordGlide ?: return
+        // Undone or edited since, the ink is no longer where it was going.
+        if (history.nextUndo !== wordTop) return
+        val pi = state.document.pages.indexOfFirst { it === g.page }
+        val t = ((System.nanoTime() - g.startNanos) / 1e6 / GLIDE_MS).coerceIn(0.0, 1.0)
+        val left = (1.0 - t) * (1.0 - t) * (1.0 - t)
+        paintClippedToPage(r, pi) {
+            for ((i, s) in g.strokes.withIndex()) {
+                if (frontInk?.holding(s) == true) continue
+                val a = g.from[i]
+                val b = g.to[i]
+                val k = if (b.h > 1e-6) 1.0 + left * (a.h / b.h - 1.0) else 1.0
+                r.withSave {
+                    r.translate(b.centerX + left * (a.centerX - b.centerX), b.centerY + left * (a.centerY - b.centerY))
+                    r.scale(k, k)
+                    r.translate(-b.centerX, -b.centerY)
+                    state.paintItem(s, r)
+                }
+            }
+        }
     }
 
     /** Pen-up sample reduction: like the capture gate, the tolerance is screen-space — viewport
@@ -5160,6 +5220,7 @@ class InteractionController(
             }
 
             drawWordGuide(r)
+            drawWordGlide(r)
 
             // Live in-progress stroke / shape preview, clipped to its page. The stroke goes through
             // the wet cache, which blits whatever has stopped moving instead of refilling it.
@@ -5636,6 +5697,9 @@ class InteractionController(
         const val TEXT_MIN_PT = 6.0
         const val TEXT_MAX_PT = 96.0
         const val LONG_PRESS_MS = 450L
+
+        /** How long tidied ink takes to slide into place: seen, but never waited for. */
+        const val GLIDE_MS = 140L
         const val LONG_PRESS_SLOP = 6.0
 
         /** How near a lone selected shape's outline (device px) a drawing tool's press grabs it. */

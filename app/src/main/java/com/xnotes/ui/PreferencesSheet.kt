@@ -32,10 +32,10 @@ internal fun PreferencesSheet(
     onOpenSync: () -> Unit,
 ) {
     val tray = editor.tray
-    val close = { tray.preferencesOpen = false }
+    val close = { tray.closePreferences() }
     BackHandler(onBack = close)
     // Leaving for Home takes the sheet with it rather than leaving it to come back on its own.
-    DisposableEffect(Unit) { onDispose { tray.preferencesOpen = false } }
+    DisposableEffect(Unit) { onDispose { tray.closePreferences() } }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         Box(
             Modifier
@@ -64,6 +64,7 @@ internal fun PreferencesSheet(
                 onBackup = onBackup,
                 onOpenSync = { close(); onOpenSync() },
                 onClose = close,
+                start = tray.preferencesAt,
             )
         }
     }

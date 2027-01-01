@@ -125,4 +125,41 @@ class PdfTextToolDragTest {
         ctrl.interrupt()
         assertEquals(TextSelection(TextPos(0, 0), TextPos(0, 5)), ctrl.selection)
     }
+
+    @Test
+    fun aMarkMadeBeforeThePageIsReadLandsOnceItIs() {
+        held = null
+        ctrl.beginToolDrag(0, Pt(11.0, 26.0), mark = true)
+        ctrl.dragTo(at(40.0, 26.0))
+        ctrl.release()
+        assertTrue(marked.isEmpty())
+        // The page scrolls on before its text lands; the mark still ends where the pen lifted.
+        state.scrollY += 40.0
+        pending.forEach { it() }
+        assertEquals(listOf(TextSelection(TextPos(0, 0), TextPos(0, 5))), marked)
+    }
+
+    @Test
+    fun aNewDragReplacesOneStillWaiting() {
+        held = null
+        ctrl.beginToolDrag(0, Pt(11.0, 26.0), mark = true)
+        ctrl.dragTo(at(40.0, 26.0))
+        ctrl.release()
+        ctrl.clear()
+        ctrl.beginToolDrag(0, Pt(23.0, 26.0), mark = true)
+        ctrl.dragTo(at(36.0, 26.0))
+        ctrl.release()
+        pending.toList().forEach { it() }
+        assertEquals(listOf(TextSelection(TextPos(0, 2), TextPos(0, 4))), marked)
+    }
+
+    @Test
+    fun aTapBeforeThePageIsReadMarksNothing() {
+        held = null
+        ctrl.beginToolDrag(0, Pt(23.0, 26.0), mark = true)
+        ctrl.release()
+        pending.forEach { it() }
+        assertTrue(marked.isEmpty())
+        assertNull(ctrl.selection)
+    }
 }

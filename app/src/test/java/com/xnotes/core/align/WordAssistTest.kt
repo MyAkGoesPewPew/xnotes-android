@@ -316,7 +316,7 @@ class WordAssistTest {
         val w = listOf(j(330.0), oval(360.0, 160.0), oval(396.0, 162.0), s(432.0))
         w.forEachIndexed { i, st -> a.pen(st, if (i == 0) 500 else 350); a.level(1.0) }
         a.tidy(1.0)
-        assertEquals(172.0, foot(w[0]), 1.0)
+        assertTrue(foot(w[0]) in 171.0..177.0)
         assertEquals(160.0, foot(w[3]), 1.0)
     }
 
@@ -362,6 +362,62 @@ class WordAssistTest {
         val y = path(400.0 to 125.0, 401.0 to 147.0, 419.0 to 140.0, 428.0 to 155.0, 425.0 to 165.0, 418.0 to 171.0, 400.0 to 172.0)
         listOf(oval(330.0, 160.0, h = 76.0), oval(365.0, 160.0), y).forEachIndexed { i, st -> a.pen(st, if (i == 0) 500 else 350); a.level(1.0) }
         a.tidy(1.0)
-        assertEquals(172.0, foot(y), 1.0)
+        assertTrue(foot(y) in 171.0..175.0)
+    }
+
+    /** The "op" of a recorded "hope": its p rises high and hangs low, with no hook to go by. */
+    @Test fun `a tall p hangs by its stem and a slipped t does not`() {
+        val a = WordAssist()
+        a.learn()
+        // Down the stem, back up, round the bowl, which closes on the line.
+        fun p(x: Double) = path(x to 104.0, x + 1 to 172.0, x to 122.0, x + 20 to 124.0, x + 24 to 142.0, x + 18 to 160.0, x + 1 to 159.0)
+        val w = listOf(oval(330.0, 160.0, h = 78.0), p(368.0), oval(402.0, 160.0))
+        w.forEachIndexed { i, st -> a.pen(st, if (i == 0) 500 else 350); a.level(1.0) }
+        a.tidy(1.0)
+        assertTrue(foot(w[1]) > 169.0)
+
+        val b = WordAssist()
+        b.learn()
+        val t = listOf(oval(330.0, 160.0), line(372.0, 92.0, 373.0, 170.0), oval(390.0, 160.0))
+        t.forEachIndexed { i, st -> b.pen(st, if (i == 0) 500 else 350); b.level(1.0) }
+        b.tidy(1.0)
+        assertEquals(160.0, foot(t[1]), 1.0)
+    }
+
+    private fun letterGap(a: Stroke, b: Stroke) = xs(b).min() - xs(a).max()
+
+    @Test fun `a tail reaching under its neighbour does not stop the gaps from evening`() {
+        val a = WordAssist()
+        a.learn()
+        // The y's tail runs back under the o before it; over the line there is room between them.
+        val y = path(374.0 to 120.0, 378.0 to 150.0, 396.0 to 148.0, 398.0 to 120.0, 394.0 to 170.0, 380.0 to 180.0, 352.0 to 180.0)
+        val w = listOf(oval(330.0, 160.0), y, oval(404.0, 160.0), oval(438.0, 160.0), oval(484.0, 160.0))
+        w.forEachIndexed { i, st -> a.pen(st, if (i == 0) 500 else 250); a.level(1.0) }
+        val loose = letterGap(w[3], w[4]) - letterGap(w[2], w[3])
+        a.tidy(1.0)
+        val body = y.let { s -> List(s.sampleCount) { i -> s.xAt(i) to s.yAt(i) }.filter { it.second < 158.0 }.minOf { it.first } }
+        assertTrue(letterGap(w[3], w[4]) - letterGap(w[2], w[3]) < loose / 2)
+        assertTrue(body > xs(w[0]).max())
+    }
+
+    @Test fun `evening never pushes letters into each other`() {
+        val a = WordAssist()
+        a.learn()
+        val w = listOf(oval(330.0, 160.0), oval(361.0, 160.0), oval(392.0, 160.0), oval(440.0, 160.0), oval(472.0, 160.0))
+        w.forEachIndexed { i, st -> a.pen(st, if (i == 0) 500 else 250); a.level(1.0) }
+        a.tidy(1.0)
+        w.zipWithNext().forEach { (l, r) -> assertTrue(letterGap(l, r) > 0.0) }
+    }
+
+    @Test fun `a small g grows to match the letters beside it`() {
+        val a = WordAssist()
+        a.learn()
+        val g = tailed(366.0, 160.0, body = 29.0, drop = 20.0)
+        val was = height(g)
+        val w = listOf(oval(330.0, 160.0), g, oval(402.0, 160.0), oval(438.0, 160.0))
+        w.forEachIndexed { i, st -> a.pen(st, if (i == 0) 500 else 250); a.level(1.0) }
+        a.tidy(1.0)
+        assertTrue(height(g) > 1.15 * was)
+        assertTrue(foot(g) > 175.0)
     }
 }

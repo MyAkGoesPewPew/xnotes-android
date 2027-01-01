@@ -72,6 +72,12 @@ class PdfTextController(
     private var pressing = false
     private var dragAt: Pt? = null
 
+    /** The tool's drag began before its page's text was read, and is waiting on it. */
+    private var awaiting = false
+
+    /** Where such a drag lifted, in content space: it ends there once the text lands. */
+    private var liftedAt: Pt? = null
+
     /** Bumped by each long press and by [clear], so a press still waiting on its text knows it was overtaken. */
     private var pressGen = 0
 
@@ -111,12 +117,24 @@ class PdfTextController(
         pressing = true
         toolDrag = true
         marking = mark
+        awaiting = false
+        liftedAt = null
         val gen = ++pressGen
         texts.peek(page)?.let { return anchorAt(page, it, pageLocal) }
+        awaiting = true
         texts.request(page) { text ->
-            if (gen != pressGen || text == null) return@request
+            if (gen != pressGen) return@request
+            awaiting = false
+            val lifted = liftedAt
+            liftedAt = null
+            if (text == null) {
+                if (lifted != null) clear()
+                return@request
+            }
             anchorAt(page, text, pageLocal)
-            dragAt?.let { follow(it) }
+            // The view may have scrolled since the lift, so the end is found where it was on the page.
+            (lifted?.let { state.contentToViewport(it) } ?: dragAt)?.let { follow(it) }
+            if (lifted != null) release()
             requestRender()
         }
     }
@@ -188,6 +206,14 @@ class PdfTextController(
     /** The pointer that selected, or grabbed a handle, lifted. */
     fun release() {
         handles.stopAutoscroll()
+        val at = dragAt
+        if (toolDrag && awaiting && at != null) {
+            // Quicker than the page's text: the drag ends when that lands rather than being lost.
+            liftedAt = state.viewportToContent(at)
+            dragAt = null
+            pressing = false
+            return
+        }
         val selecting = dragging != null || word != null
         val tool = toolDrag
         val marked = marking
@@ -223,6 +249,8 @@ class PdfTextController(
         dragAt = null
         toolDrag = false
         anchor = null
+        awaiting = false
+        liftedAt = null
         marking = false
         reading.clear()
         readForSelection.clear()

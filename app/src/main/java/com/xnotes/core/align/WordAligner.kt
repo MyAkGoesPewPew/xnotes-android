@@ -3,6 +3,7 @@ package com.xnotes.core.align
 import com.xnotes.core.geometry.Affine
 import com.xnotes.core.geometry.Rect
 import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
@@ -43,6 +44,9 @@ object WordAligner {
     /** The slope past which a word was meant to run at an angle. */
     private const val MAX_SLOPE = 0.45
 
+    /** The height of the rows gaps are measured in, in x-heights. */
+    private const val ROW = 0.2
+
     /** One or more marks that make up a letter, or several letters that touch. */
     private class Letter(val marks: MutableList<Int>, var box: Rect) {
         var foot = 0.0
@@ -52,6 +56,9 @@ object WordAligner {
         var tail = false
         var small = false
         var tall = false
+
+        /** The height of the part that stands on the line, without its tail. */
+        var body = 0.0
     }
 
     private class Foot(val x: Double, val y: Double)
@@ -91,6 +98,7 @@ object WordAligner {
             l.foot = median(feetOf(l, marks, xh).map { it.y })
             l.tail = hangs(l, marks, at, xh, few = full.size <= 2)
             l.standing = !l.tail && stands(l, at, xh)
+            l.body = if (l.tail) at - l.box.top else l.box.h
         }
         if (full.count { it.standing || it.tail } * 2 < full.size) return null
 
@@ -100,7 +108,7 @@ object WordAligner {
 
         val sized = scales(letters, guide, xh, s)
         val scales = if (even) sized else DoubleArray(letters.size) { 1.0 }
-        val shifts = if (even) shifts(letters, scales, xh, s) else DoubleArray(letters.size)
+        val shifts = if (even) shifts(letters, marks, scales, xh, s) else DoubleArray(letters.size)
         val moves = arrayOfNulls<Affine>(marks.size)
         for ((i, l) in letters.withIndex()) {
             val k = scales[i]
@@ -253,6 +261,7 @@ object WordAligner {
         return when {
             under > 0.2 && under < 0.85 && roundsOff(l, marks) -> false
             under > 0.12 && top > 0.3 && hooksLeft(l, marks) -> true
+            under > 0.12 && top > 0.6 && narrowsUnder(l, marks, at, xh) -> true
             // Reaching well over small letters it is an h or a t that slipped, unless it hangs deep.
             under < 0.35 && top > 1.3 -> false
             // The body still reaches up to where small letters reach.
@@ -286,6 +295,22 @@ object WordAligner {
         val across = m.xs.last() - m.xs[low]
         val up = m.ys[low] - m.ys.last()
         return across > 0.2 * l.box.w && up < 0.6 * l.box.h && m.xs.drop(low).min() > m.xs[low] - 0.1 * l.box.w
+    }
+
+    /**
+     * Whether the letter is wide where it meets the line at height [at] and only a single stem goes
+     * on under it, as with a p or a q. A t or an l that slipped is a stem on the line too.
+     */
+    private fun narrowsUnder(l: Letter, marks: List<Mark>, at: Double, xh: Double): Boolean {
+        val s = Sides(l, marks, 0.1 * xh)
+        var wide = false
+        for (i in s.left.indices) {
+            val y = (s.first + i + 0.5) * s.row
+            val w = s.right[i] - s.left[i]
+            if (y > at - 0.4 * xh && y <= at + 0.08 * xh && w >= 0.4 * xh) wide = true
+            if (y > at + 0.1 * xh && w > 0.2 * xh) return false
+        }
+        return wide
     }
 
     /**
@@ -324,7 +349,7 @@ object WordAligner {
     private fun tallAim(tall: List<Letter>, guide: LineGuide): Double? = aim(tall, guide.tall)
 
     private fun aim(kind: List<Letter>, known: Double?): Double? {
-        val own = if (kind.isEmpty()) return known else median(kind.map { it.box.h })
+        val own = if (kind.isEmpty()) return known else median(kind.map { it.body })
         if (known != null) return (own + known) / 2.0
         return own.takeIf { kind.size >= 2 }
     }
@@ -332,40 +357,95 @@ object WordAligner {
     /** Pull small letters toward one height and tall ones toward another. */
     private fun scales(letters: List<Letter>, guide: LineGuide, xh: Double, s: Double): DoubleArray {
         fun single(l: Letter) = l.standing && l.box.w < 1.9 * xh
-        val small = letters.filter { single(it) && it.box.h in 0.6 * xh..1.35 * xh }
+        // A g or a y is as big as its round part; its tail grows along with that.
+        val small = letters.filter { (single(it) || it.tail && it.box.w < 1.9 * xh) && it.body in 0.6 * xh..1.35 * xh }
         val tall = letters.filter { single(it) && it.box.h in 1.5 * xh..2.8 * xh }
         for (l in small) l.small = true
         for (l in tall) l.tall = true
         val out = DoubleArray(letters.size) { 1.0 }
         for ((kind, aim) in listOf(small to smallAim(small, guide), tall to tallAim(tall, guide))) {
             if (aim == null) continue
-            for (l in kind) out[letters.indexOf(l)] = (aim / l.box.h).pow(s).coerceIn(0.7, 1.4)
+            for (l in kind) out[letters.indexOf(l)] = (aim / l.body).pow(s).coerceIn(0.7, 1.4)
         }
         return out
     }
 
     /** Sideways moves that even the gaps while the word keeps its place and its length. */
-    private fun shifts(letters: List<Letter>, scales: DoubleArray, xh: Double, s: Double): DoubleArray {
+    private fun shifts(letters: List<Letter>, marks: List<Mark>, scales: DoubleArray, xh: Double, s: Double): DoubleArray {
         val n = letters.size
         val out = DoubleArray(n)
         if (n < 3) return out
-        val gaps = DoubleArray(n - 1) { letters[it + 1].box.left - letters[it].box.right }
-        val even = median(gaps.toList()).coerceIn(0.05 * xh, 0.6 * xh)
+        val sides = letters.map { Sides(it, marks, ROW * xh) }
+        val gaps = List(n - 1) { gapOf(sides[it], sides[it + 1], letters[it], letters[it + 1], xh) }
+        val even = median(gaps.map { it.look }).coerceIn(0.05 * xh, 0.9 * xh)
+        val near = median(gaps.map { it.least }).coerceIn(0.05 * xh, 0.6 * xh)
         // Letters written over each other, like a long crossbar over an h, are meant to be. A gap much
         // wider than the rest is a space between words written close together, and stays one.
-        val wide = max(0.3 * xh, 2.0 * even)
-        val free = BooleanArray(n - 1) { gaps[it] >= -0.15 * xh && gaps[it] <= wide }
-        val new = DoubleArray(n - 1) { if (free[it]) gaps[it] + s * (even - gaps[it]) else gaps[it] }
-        val widths = DoubleArray(n) { letters[it].box.w * scales[it] }
-        val spare = (letters[n - 1].box.right - letters[0].box.left) - widths.sum() - new.sum()
+        val wide = max(0.55 * xh, 2.0 * near)
+        val free = BooleanArray(n - 1) { gaps[it].least >= -0.15 * xh && gaps[it].least <= wide }
+        // A letter that changes size grows both ways from its middle.
+        val grown = DoubleArray(n) { letters[it].box.w * (scales[it] - 1.0) / 2.0 }
+        /** How much gap [it] takes at most, so evening never pushes one letter into the next. */
+        val close = DoubleArray(n - 1) { -max(0.0, gaps[it].least - 0.04 * xh) }
+        val step = DoubleArray(n - 1) { if (free[it]) max(close[it], s * (even - gaps[it].look)) else 0.0 }
         // Share what the evening gained or lost over the evened gaps, so the next word still has its room.
+        val spare = -(step.sum() + 2.0 * grown.sum())
         val share = (spare / max(1, free.count { it })).coerceIn(-0.15 * xh, 0.15 * xh)
-        var x = letters[0].box.left
+        var at = grown[0]
         for (i in 0 until n) {
-            out[i] = x + widths[i] / 2.0 - letters[i].box.centerX
-            if (i < n - 1) x += widths[i] + new[i] + if (free[i]) share else 0.0
+            out[i] = at
+            if (i < n - 1) at += grown[i] + grown[i + 1] + if (free[i]) max(close[i], step[i] + share) else 0.0
         }
         return out
+    }
+
+    /** How far a letter's ink reaches to each side, row by row down the page. */
+    private class Sides(l: Letter, marks: List<Mark>, val row: Double) {
+        val first = floor(l.box.top / row).toInt()
+        val left = DoubleArray(floor(l.box.bottom / row).toInt() - first + 1) { Double.POSITIVE_INFINITY }
+        val right = DoubleArray(left.size) { Double.NEGATIVE_INFINITY }
+
+        init {
+            for (m in l.marks) {
+                val xs = marks[m].xs
+                val ys = marks[m].ys
+                put(xs[0], ys[0])
+                // A quick pen leaves its points far apart, so walk the ink between them too.
+                for (i in 1 until xs.size) {
+                    val steps = (abs(ys[i] - ys[i - 1]) / row * 2.0).toInt().coerceIn(0, 200) + 1
+                    for (k in 1..steps) {
+                        val t = k.toDouble() / steps
+                        put(xs[i - 1] + t * (xs[i] - xs[i - 1]), ys[i - 1] + t * (ys[i] - ys[i - 1]))
+                    }
+                }
+            }
+        }
+
+        private fun put(x: Double, y: Double) {
+            val r = (floor(y / row).toInt() - first).coerceIn(0, left.size - 1)
+            left[r] = min(left[r], x)
+            right[r] = max(right[r], x)
+        }
+    }
+
+    /** The room between two letters: [least] where they come closest, [look] as wide as it seems to the eye. */
+    private class Gap(val least: Double, val look: Double)
+
+    /**
+     * The gap from [a] to [b], taken row by row, so a leaning letter or a tail reaching under its
+     * neighbour does not pass for letters that touch. Where the gap opens wide, as over a c, only
+     * some of it counts.
+     */
+    private fun gapOf(a: Sides, b: Sides, la: Letter, lb: Letter, xh: Double): Gap {
+        val rows = ArrayList<Double>()
+        for (r in max(a.first, b.first)..min(a.first + a.left.size, b.first + b.left.size) - 1) {
+            val from = a.right[r - a.first]
+            val to = b.left[r - b.first]
+            if (from > Double.NEGATIVE_INFINITY && to < Double.POSITIVE_INFINITY) rows += to - from
+        }
+        if (rows.isEmpty()) return (lb.box.left - la.box.right).let { Gap(it, it) }
+        val least = rows.min()
+        return Gap(least, rows.map { min(it, least + 0.5 * xh) }.average())
     }
 
     internal fun median(v: List<Double>): Double {
